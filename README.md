@@ -1,32 +1,56 @@
 # Kestrel · Supply Chain Control Tower
 
-A local operations dashboard for the Kestrel FDE assignment. Python 3.12+, a modern browser, no account or API key required. No third-party Python packages.
+A local operations workspace for service performance, freight, cold chain, returns and retailer price position, with OpenRouter-powered analysis. Built for the supplied Kestrel FDE assignment. Original assessment data and generated caches stay outside Git.
 
-## Run from a clean checkout
+## One-command clean start
 
-Supply the original assignment database (not committed), and run from the repository root:
-
-```bash
-python3 run.py --db /absolute/path/to/FDE_Assignment_Pack_Kestrel_v1.1/data/kestrel_ops.db
-```
-
-Open http://127.0.0.1:8787. A relative path works too:
+Requires Python 3.12+ and a modern browser. Supply the original assignment pack:
 
 ```bash
-python3 run.py --db ../FDE_Assignment_Pack_Kestrel_v1.1/data/kestrel_ops.db
+python3 start.py --pack /absolute/path/to/FDE_Assignment_Pack_Kestrel_v1.1
 ```
 
-Quote paths containing spaces. First startup builds a disposable reporting cache; the source is opened read-only. Stop with Ctrl+C. Use `--port 8788` if the default port is occupied. Use `--cache-dir /tmp/kestrel-fresh` for a fresh cache. No internet, package installation, environment file, frontend build or cloud account is needed. Python's standard `sqlite3` module must be enabled; current CPython distributions include it.
+Open **http://127.0.0.1:8787**. Quote paths containing spaces. The launcher creates `.venv` and installs the two pinned dependencies needed by the supplied mock freight API. The application opens SQLite read-only, builds indexed reporting facts, starts the supplied billing API if needed and loads the price-site snapshot. Invoice ingestion continues in the background; progress and failures are visible. A complete invoice snapshot appears after the cursor walk finishes, typically a few minutes. Previously completed snapshots remain usable during refresh or an upstream failure.
 
-## Try the workflow
+No account is required for dashboard calculations, source ingestion or Local metrics. OpenRouter AI requires your API key. Package installation and AI requests need internet; subsequent dashboard/source use is local.
 
-1. Open **Overview**. Fiscal Q1 (April–June 2026) is selected on the front page. See case fill, each fill, strict order-level OTIF, approved credits and chilled excursions.
-2. Compare regional rates and warehouse shortage volumes. Open **View orders** or a warehouse name to inspect source evidence.
-3. Choose a region, warehouse, channel or reporting period. Filters are views, not a security boundary.
-4. In **Service performance**, group by region, warehouse, route or outlet. Sort by either unit's fill rate, OTIF or shortage volume. Search visible results and export CSV.
-5. Open **Cold chain** for monthly excursions, approved RT06 credits and the latest inventory snapshot's near-expiry saleable stock.
-6. Open **Returns & credits** to separate approved, pending and rejected values and inspect category/reason contributions.
-7. Open **Ask operations**. Answers include the resolved period, filters, method and supporting records. Try:
+Alternative explicit setup:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python run.py --pack /absolute/path/to/FDE_Assignment_Pack_Kestrel_v1.1
+```
+
+Database-only mode remains available with `python3 run.py --db /path/to/kestrel_ops.db`; sibling pack assets are detected automatically. Use `--port 8788` if occupied, `--cache-dir /tmp/kestrel-fresh` for a cold reporting cache, or `--partner-url http://127.0.0.1:8088` for an already running local API. Stop with Ctrl+C. A mock API started by this app is stopped with it; an already running API is reused.
+
+## OpenRouter AI setup
+
+Copy `.env.example` to `.env` and set:
+
+```dotenv
+OPENROUTER_API_KEY=your-key-here
+LLM_MODEL=openai/gpt-4.1-mini
+```
+
+`.env` is gitignored. Never commit or paste a real key into source, screenshots or chat. Configuration is re-read for each request; click **Check AI setup** after adding a key, without restarting. Changing `LLM_MODEL` selects another tool-capable OpenRouter model. [OpenRouter tool-calling API](https://openrouter.ai/docs/api_reference/overview) and the [default model's supported features](https://openrouter.ai/openai/gpt-4.1-mini) document the integration.
+
+The AI receives the question, selected filters, definitions and small entity reference lists. It calls one structured `plan_operations` tool selecting up to three allowlisted analyses. The server validates action names, dimensions, IDs, dates, limits and numeric thresholds, then Python calculates all results. No model-generated SQL is executed and no raw operational rows, DB file or contact records are sent to the provider. A previous validated plan provides follow-up context. The displayed interpretation, date windows, calculation method and evidence make the answer inspectable.
+
+Missing keys, model errors and provider timeouts are explicit, not silently described as successful AI answers. **Local metrics** is a separately labeled, keyless interpreter with more limited language support. Responses use deterministic summaries of computed results: the model does not invent numerical prose. AI calls are bounded to one planning request with a 35-second timeout and a 2,000-token output cap.
+
+## Walk through the app
+
+- **Overview:** fiscal Q1 is on the front page, with fill rate in both units, strict OTIF, actual freight per case, approved credits, largest warehouse shortfalls and worst outlets.
+- **Service performance:** region, warehouse, route and outlet groupings; sorting by case/each fill, OTIF or shortage; order evidence, table search and CSV export.
+- **Freight & carriers:** actual PAID/PENDING billed freight, disputed exposure, warehouse period cost per case, carrier totals and invoice evidence. Refresh reads every cursor page with timeout, bounded 429/503 retry/backoff, repeated-cursor detection, duplicate validation and atomic publication. Amount is converted from paise to INR; UTC creation timestamps are normalized to IST.
+- **Cold chain:** chilled excursions per hundred deliveries by dispatch month, approved RT06 credits, latest weekly snapshot and saleable stock expiring within 30 days.
+- **Returns & credits:** approved, pending and rejected values, category/reason contributions, leading reasons and the approved-credit/dispatch ratio.
+- **Price position:** four cities, adjustable freshness, top SKUs by delivered value, historical MRP versus lowest qualifying observed shelf price, category summary, direct source-page links and exclusion review.
+- **Ask Kestrel:** AI planning or explicit Local metrics mode. Inspect the plan, filters, methods and records.
+- **Data & definitions:** source coverage, actual data-quality checks and metric contracts. Region/warehouse/channel filters are views, not authorization.
+
+Examples (AI mode supports broader phrasing, compound supported requests and follow-ups):
 
 ```text
 Which five outlets had the lowest case fill rate last month?
@@ -35,82 +59,57 @@ Which categories drive the largest value of returns?
 Temperature excursions per hundred chilled deliveries by month
 Which routes are more than two hours late on more than one delivery in ten?
 Why did fill rate drop in the West last week?
+For our top twenty SKUs by value, compare MRP with observed prices in Mumbai.
+Freight cost per delivered case by warehouse for the last quarter.
 Which outlets ordered a discontinued SKU after its discontinuation date?
-Show near-expiry stock by warehouse
-Show returns for Dairy in June 2026
+Show returns for Dairy in June 2026.
 ```
 
-The interpreter supports metric families and common phrasing, ISO date ranges, full month names plus year, Q1, last month/week/complete quarter, region names, warehouse names/codes and specific `RT...`/`OUT...` codes. Explicit question constraints override the selected filters. It has **no conversational memory**. The implemented late-route question uses the documented >120-minute / >10% definition. Unsupported metrics and category/SKU service grouping receive a scope explanation. This is **not unrestricted ask-anything or an LLM**: arbitrary phrasing, compound requests, customized lateness thresholds and comparative entity questions may need rephrasing. Inspect the interpreted filters before acting.
+## Metric judgments
 
-## Requirement coverage
+- **Units:** aggregate delivered / aggregate ordered, converting each line with `case_pack_at_order`. Cases and eaches are both shown; row-level percentages are not averaged. Invalid quantity orders are excluded and counted.
+- **Eligibility:** service uses order-date cohorts due by selected period end. Currently ACTIVE, non-deleted, recognizable non-test outlets; cancelled orders excluded; due OPEN orders included. Current master eligibility is a conservative operational view, not historical reconstruction. Original IDs remain; suspected duplicate GST groups are flagged, not merged.
+- **OTIF:** every order line must be fully delivered, with actual arrival <= planned arrival and no grace. Missing delivery fails. Lateness comes from normalized timestamps, not the supplied delay field. A second delivery per order is rejected until split-shipment semantics are defined.
+- **Credits:** supplied APPROVED monetary value by return date; pending/rejected values separate. Negative return quantities use absolute magnitude for unit analysis. Reason prefixes RT01–RT06 are interpreted despite longer source codes.
+- **Dispatch value:** delivered line quantity × transaction unit price × (1 − discount), excluding tax, by actual dispatch date. Credits/dispatch is period activity, not a matched shipment-cohort return rate or net economic loss.
+- **Freight:** PAID/PENDING billed amounts by service date; disputed invoices separate. Use authoritative `amount` as the billed total without adding surcharge/detention again. Warehouse per-case cost divides period invoice totals by eligible operational cases dispatched in the same period; region uses warehouse geography on both sides. This is a period aggregate proxy, not matched shipment cost. Invoices do not identify deliveries/orders; carrier cost totals are available, but carrier-level case volumes, credits and profit are not. Invoice channel/outlet/category filters are rejected; the freight screen explicitly uses all channels.
+- **Inventory:** latest snapshot on/before period end, never summed across weeks. Saleable cases = max(0, available − damaged − blocked). Near expiry is 0–30 days from the snapshot, excluding already expired stock. Inventory has no channel dimension. Chilled follows the explicit product flag, which does not cover every Frozen SKU.
+- **Prices:** rank SKUs by delivered line value in the selected order-date cohort. Historical MRP must have a valid price-history window at period end; missing/overlapping MRP windows yield unknown. Compare only exact normalized product/category/pack matches. Unit normalization supports G/KG and ML/L; it never equates mass and volume. Ambiguous combos/multipacks, unknown products, out-of-stock listings and observations older than 14 days by default are excluded. Gap = (MRP − observed) / observed; positive means MRP is higher. Unmatched rows remain visible, not zero-filled. Category gaps are simple means over matched top SKUs, not a market-wide index. These compare the same branded product across retailers, not unverified cross-brand substitutes.
+- **Time:** fiscal Q1 is April–June 2026, FY 2026–27. Data ends 30 June; relative questions anchor to that date and show the exact window. Equal-length comparison periods are not necessarily previous calendar quarters. Current wall-clock time does not turn historical prices into live observations.
 
-| Client concern | Implemented choice |
-|---|---|
-| Service, worst performers, regional views | Both unit systems, OTIF, all four grouping levels, shortage prioritization and order evidence |
-| Cold chain | Chilled-delivery excursion rates; near-expiry saleable cases; approved cold-chain credits |
-| Money | Approved credit / dispatch-value activity ratio and category/reason breakdown; actual freight/carrier analysis deferred |
-| Price position | Deferred; no potentially misleading price-gap figure |
-| Plain-English questions | Bounded local interpreter with filters, method, records and explicit limits |
-| Q1 and setup | Fiscal Q1 on opening; one Python command; read-only supplied database |
+## Source extraction and boundaries
 
-Freight and pricing are deliberate exclusions, not hidden unfinished integrations. Freight needs the partner invoice API, retry/cursor handling, conversion from paise and period reconciliation. The driver-entered fuel field is not billed freight. Pricing needs verified product/pack matches and stock/freshness checks before comparing current MRP to observed prices. No external site has been scraped. Weather and holiday enrichment are excluded.
+Only the supplied BazaarPulse HTML snapshot is parsed; no external price site is contacted. The crawler reads methodology, enforces robots disallows, follows permitted city pagination, deduplicates listing IDs and records missing pages. It uses the provided `PAGINATION.txt` mapping from `?p=N` to exported `index_pN.html` files. Mumbai, Delhi, Bengaluru and Chennai use different price formats, including paise attributes. This is direct offline snapshot extraction, so it produces no HTTP crawl load; a future live crawler must enforce the site's crawl delay too.
 
-## Definitions and assumptions
+Verified in the supplied pack: 41,500 invoices across 208 API pages; 1,137 price listings across 66 pages. One live fetch encountered 29 retries and completed. With Q1/14-day freshness, six of the top twenty SKUs have a qualifying Mumbai match. These are observed results, not hardcoded counts.
 
-The metric guide is accessible from every screen and in **Data & definitions**:
-
-- Service is an **order-date cohort** due by period end, using currently ACTIVE outlets and excluding deleted/test outlets and cancelled orders. Due OPEN orders remain. Closed outlets are excluded even for historical periods; historical eligibility needs an as-of master.
-- Fill rates divide aggregate delivered quantities by aggregate ordered quantities using `case_pack_at_order`. They do not average row percentages or mix eaches with cases. Invalid quantity orders are excluded and counted.
-- OTIF requires **every line** in full and normalized actual arrival <= planned arrival, with no grace. Missing delivery fails OTIF. The supplied pack has one delivery per order; another grain is rejected rather than causing silent double counting.
-- Credits use `return_date`, APPROVED status and supplied credit value. Pending/rejected values are separate. Return quantities use absolute magnitude. Reason codes are interpreted by `RT01`–`RT06` prefix, not the shortened dictionary descriptions.
-- Dispatch value uses actual dispatch date and delivered quantity × order-line unit price × (1 − discount), excluding tax. Credits and dispatch are **period activity**, not matched cohorts. Credits do not equal net economic loss.
-- Stock uses the latest snapshot on/before period end, never a sum of weekly snapshots. Saleable cases = max(0, available − damaged − blocked); near expiry means 0–30 days from the snapshot. Channel does not apply to inventory. Already expired stock is not called near-expiry stock.
-- Chilled means a delivery containing at least one `is_chilled=1` line, counted once. Some Frozen products lack this flag; temperature-band coverage needs validation.
-- Default fiscal Q1 is 1 April–30 June 2026, FY 2026–27. Relative questions anchor to 30 June 2026 and show exact dates. Equal-length comparisons are not always previous calendar quarters. Current master prices are not used for historical transaction values.
-- Original IDs are retained; duplicate GST groups are flagged, not merged. Order-time route/warehouse/region assignments are used, rather than current outlet assignments.
-
-## Findings in the supplied data
-
-Verified against the supplied v1.1 pack (observations, not hardcoded dashboard values):
-
-- 83,671 orders and 511,516 lines; three named/code-identified test outlets.
-- 67,211 deliveries disagree with supplied `delay_minutes` by more than one minute. Reporting derives lateness from both timestamp formats instead.
-- 900 negative return quantities; two duplicate GST groups.
-- **Zero** header/line-sum mismatches at ₹1 tolerance, despite the dictionary warning.
-- Strict Q1 OTIF is 0% because no eligible order has every line fully delivered. The independent fixture includes a true on-time/full order and verifies it passes; the result is not forced to zero.
-
-Treat anomalies as findings to confirm with the client, not permission to silently repair the source.
+Operational checks: 83,671 orders; 511,516 lines; three test outlets; 900 negative return quantities; two duplicate GST groups; 67,211 derived/supplied delay disagreements; zero header/line-sum mismatches at ₹1 tolerance. Strict Q1 OTIF is 0% because no eligible order has every line fully delivered. Independent fixtures verify a positive OTIF case; the metric is not forced to zero.
 
 ## Validation
 
 ```bash
 python3 -m unittest discover -s tests -v
-```
-
-Tests create a small independent source database; assessment data is not needed. They check mixed UOM/historical packs, weighted fill, OTIF/missing deliveries, eligibility exclusions, credit status/fan-out, timestamps/timezones, periods, snapshot selection, damaged/blocked stock, read-only preservation, question scope and delivery-grain rejection.
-
-Optional JavaScript syntax check (Node.js is not needed to run the app):
-
-```bash
 node --check app/static/app.js
 ```
 
-## Structure and limits
+Node is optional and not needed to run the app. Tests create independent tiny databases and mock HTTP/model responses, so no assessment pack, key, payment or internet is required. They cover UOM, weighted fill, OTIF, eligibility, timestamps/timezones, snapshots, credits, historical MRP, price matching/stock/freshness, four city parsers, offline pagination/robots, freight units/status/date/grain, API retry/cursor failure and rejection of unsafe/unbounded LLM plans. Mock model tests verify the full tool-plan-to-calculation path; they do not replace a live provider test with a configured key.
+
+## Structure and production limits
 
 ```text
-run.py                 Local HTTP server and validated endpoints
-app/store.py           Read-only extraction and disposable reporting facts
-app/metrics.py         Units, timestamps and period helpers
-app/analytics.py       Shared calculations used by UI and questions
-app/questions.py       Bounded intent-to-analytics mapping; no generated SQL
-app/static/            Buildless HTML/CSS/JavaScript dashboard
-tests/                 Hand-checkable fixtures and assertions
+start.py               One-command environment setup and launch
+run.py                 Local server, source lifecycle and validated endpoints
+app/store.py           Read-only source and indexed reporting facts
+app/analytics.py        Shared operational calculations
+app/commercial.py      Freight and price analysis with explicit grain/matches
+app/external.py        Resilient invoice ingestion and offline site extraction
+app/assistant.py       OpenRouter tool planning, validation and execution
+app/static/            Buildless responsive dashboard
+tests/                 Independent fixtures and mocked integration tests
 ```
 
-No runtime dependencies or credentials. Indexed facts avoid raw multi-table joins for every screen; overview responses have a bounded in-process cache. Requests open separate read-only connections. The original DB, cache, assessment pack and contact data are not committed.
-
-This is a local review tool, not a production multi-tenant service. It binds to loopback and has no authentication. At 100× volume, cache creation and scan-heavy aggregations break first. Next: incremental ingestion, preaggregates, a managed analytical store, SSO/roles, reconciliation, monitoring and a broader evaluated question planner. Cache identity uses source path/size/mtime, not a full file hash; it is a startup snapshot, not a live feed. See the one-page `DECISIONS.md`.
+Local demo: no SSO or tenant authorization; default bind is loopback. Facts are a startup snapshot, keyed by source file metadata. API/price snapshots persist under ignored `.cache/`; refresh is explicit, atomically replaces completed data and retains the last good result on failure. At 100× volume, local cache construction and scan-heavy queries fail first; use incremental ingestion, aggregates and a managed analytical store. Add accounting reconciliation, reviewed product identity mapping, freshness SLAs, access control, monitoring and evaluated AI question sets. No weather/holiday causality, forecasts or automated business actions.
 
 ## Submission
 
-Submit the repository URL, with code, README and `DECISIONS.md`. The evaluator supplies the DB via `--db`. Do not commit the assessment DB or generated cache. Development commits record scope, implementation and validation separately. No submission form is filled automatically.
+Submit the repository URL with code, README and one-page `DECISIONS.md`; the evaluator supplies the pack. DBs, caches, .env, logs and the assignment pack are ignored. No HR email, GitHub publication or submission form is sent automatically.

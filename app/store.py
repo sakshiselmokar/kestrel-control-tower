@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from .metrics import local_timestamp, delay_minutes
 
-SCHEMA_VERSION = '6'
+SCHEMA_VERSION = '7'
 
 
 def connect(path):
@@ -103,6 +103,10 @@ def prepare(source, cache_dir):
     CREATE INDEX inventory_date_idx ON inventory(snapshot_date,warehouse_id);
     CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT);
     ''')
+    if 'product_price_history' in actual:
+        c.execute('CREATE TABLE price_history AS SELECT product_id,effective_from,effective_to,mrp_inr FROM src.product_price_history')
+    else:
+        c.execute('CREATE TABLE price_history(product_id INTEGER,effective_from TEXT,effective_to TEXT,mrp_inr REAL)')
     meta = {
         'as_of': c.execute('SELECT MAX(order_date) FROM order_fact').fetchone()[0],
         'data_start': c.execute('SELECT MIN(order_date) FROM order_fact').fetchone()[0],
