@@ -200,6 +200,26 @@
       </p>
       <div id="drill-body"></div>
     </dialog>
+
+    <dialog id="metric-dialog" aria-labelledby="metric-title">
+      <div class="dialog-heading">
+        <div>
+          <div class="eyebrow">FOLLOW THE NUMBER</div>
+          <h2 id="metric-title">Calculation & evidence</h2>
+        </div>
+        <button
+          class="icon-button"
+          data-close="metric-dialog"
+          aria-label="Close calculation"
+        >
+          ×
+        </button>
+      </div>
+      <button class="text-link detail-back" id="metric-back" hidden>
+        Back to previous calculation
+      </button>
+      <div id="metric-body" aria-live="polite"></div>
+    </dialog>
     <script src="/app.js"></script>
   </body>
 </html>

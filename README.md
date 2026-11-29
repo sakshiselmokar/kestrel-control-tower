@@ -65,6 +65,14 @@ Which outlets ordered a discontinued SKU after its discontinuation date?
 Show returns for Dairy in June 2026.
 ```
 
+## Follow any important number
+
+Click a KPI, underlined table value or chart month to open its calculation. The dialog shows precise operands, formula, date/scope, source warnings and the first 100 underlying records with the full matching count. Click an order again for line-level CASE/EACH conversion, or an invoice for its original paise amount. Stock and price rows explain batch arithmetic and observation eligibility. Back/close controls keep navigation predictable.
+
+Cards are rounded; explanations show up to eight decimal places. CSV exports keep unabridged numbers, explicitly label fractions and INR, and respect the visible table search. Business IDs are not formatted as quantities. Missing stock observations are unknown, not zero. Source-quality cards are inspectable and cover the entire extract, irrespective of current filters.
+
+See `AUDIT.md` for the independent 45,428-check reconciliation, exact Q1 reference values, source anomalies and reproduction commands. The full machine-readable report is generated under ignored `.cache/`.
+
 ## Metric judgments
 
 - **Units:** aggregate delivered / aggregate ordered, converting each line with `case_pack_at_order`. Cases and eaches are both shown; row-level percentages are not averaged. Invalid quantity orders are excluded and counted.

@@ -7,7 +7,7 @@ from .store import connect, rows
 from .metrics import ratio
 
 
-def freight_report(a,external,f):
+def freight_report(a,external,f,evidence_limit=100):
     snapshot=external.get('freight') if external else None
     result={'available':bool(snapshot),'source':external.metadata()['freight'] if external else {'state':'not_loaded'},
             'warehouses':[],'carriers':[],'invoices':[],
@@ -63,7 +63,7 @@ def freight_report(a,external,f):
     total_cases=sum(delivered.values())
     result.update(warehouses=sorted(bins.values(),key=lambda r:r['cost_per_case'] or 0,reverse=True),
         carriers=sorted(carriers.values(),key=lambda r:r['billed_inr'],reverse=True),
-        invoices=sorted(invoice_rows,key=lambda r:(r['service_date'],r['invoice_id']),reverse=True)[:100],
+        invoices=sorted(invoice_rows,key=lambda r:(r['service_date'],r['invoice_id']),reverse=True)[:evidence_limit],
         summary={'billed_inr':total,'disputed_inr':disputed,'delivered_cases':total_cases,
             'cost_per_case':ratio(total,total_cases) if invoice_rows else None,'invoice_count':len(invoice_rows),
             'unmatched_warehouse_invoices':unmatched,'unknown_status_invoices':currency_bad},

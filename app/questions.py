@@ -76,6 +76,7 @@ def answer(analytics, question, selected):
         if f.get('route') or f.get('outlet'):
             return unsupported('Inventory snapshots have a warehouse/SKU/batch grain, not an outlet or route grain. Use a warehouse or region selection for near-expiry stock.')
         d=analytics.cold(f)
+        if d['snapshot_date'] is None:return unsupported('No inventory snapshot exists on or before this period end. Stock is unknown, not zero.')
         return {**base,'supported':True,'text':f"{d['near_expiry_totals']['batches']} batches have stock expiring within 30 days of the {d['snapshot_date']} snapshot. Saleable stock: {d['near_expiry_totals']['cases']:,.0f} cases after excluding damaged and blocked stock. Inventory has no channel dimension; any channel selection does not apply to this result.",
                 'method':'Latest inventory snapshot on/before period end; saleable stock = max(0, available_cases − damaged_cases − blocked_cases); expiry is 0–30 days after snapshot. Up to 100 batches shown.',
                 'rows':d['near_expiry'],'caveat':'This is warehouse stock at a weekly snapshot, not live inventory and not filtered by sales channel.'}
@@ -130,6 +131,6 @@ def answer(analytics, question, selected):
                     'rows':d['contributors'][:limit],'reasons':d['reasons'],'caveat':d['caveat']}
         data=analytics.service(f,dimension,metric,1000)
         if re.search(r'\b(best|highest|top)\b',q) and metric!='short_cases':data.reverse()
-        return {**base,'supported':True,'text':f'{metric.replace("_"," ").capitalize()} by {dimension}. Showing {min(limit,len(data))} of {len(data)} groups. Rates are fractions (0.80 = 80%).',
+        return {**base,'supported':True,'dimension':dimension,'text':f'{metric.replace("_"," ").capitalize()} by {dimension}. Showing {min(limit,len(data))} of {len(data)} groups. Rates are fractions (0.80 = 80%).',
                 'method':'Shared dashboard metric definitions. Sum normalized quantities before division; OTIF counts fully delivered orders arriving no later than planned.', 'rows':data[:limit]}
     return unsupported('I could not confidently map this question to a supported metric. Please specify fill rate/OTIF by region, warehouse, route or outlet; returns by category; chilled excursions; near-expiry stock; or discontinued-SKU orders. Multiple unrelated analyses should be asked separately.')

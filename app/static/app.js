@@ -151,7 +151,35 @@ function panel(title, subtitle, body, extra = "", cls = "") {
   return `<section class="panel ${cls}"><div class="panel-head"><div><h2>${title}</h2>${subtitle ? `<p>${subtitle}</p>` : ""}</div>${extra || ""}</div>${body}</section>`;
 }
 function kpi(label, value, foot, symbol = "service", change = "") {
-  return `<article class="kpi"><div class="kpi-label">${label}<span class="kpi-symbol">${icon(symbol)}</span></div><div class="kpi-value numeric">${value}</div><div class="kpi-foot">${change}${foot}</div></article>`;
+  const metric = {
+    "Case fill rate": "case_fill",
+    "On time, in full": "otif",
+    "Freight per case": "freight_per_case",
+    "Approved credits": "approved_credits",
+    "Pending credits": "pending_credits",
+    "Rejected credits": "rejected_credits",
+    "Credit / dispatch": "credit_ratio",
+    "Chilled excursions": "excursions",
+    "Excursions per 100": "excursions_per_100",
+    "Near-expiry stock": "near_expiry",
+    "Cold-chain credits": "cold_credits",
+    "Billed freight": "billed_freight",
+    "Disputed exposure": "disputed_freight",
+    "Invoices in period": "freight_invoices",
+    "SKUs with a match": "price_matches",
+    "MRP above observed": "price_above",
+    "Qualifying listings": "price_listings",
+    "Outside freshness": "price_stale",
+  }[label];
+  const trace = e(
+    JSON.stringify({
+      metric,
+      city: state.city,
+      max_age: state.age,
+      _filters: filters(),
+    }),
+  );
+  return `<button class="kpi metric-card" data-explain="${trace}" aria-label="Explain ${e(label)}"><div class="kpi-label">${label}<span class="kpi-symbol">${icon(symbol)}</span></div><div class="kpi-value numeric">${value}</div><div class="kpi-foot">${change}${foot}</div><span class="explain-hint">View calculation & evidence</span></button>`;
 }
 function delta(now, prior) {
   if (now == null || prior == null)
@@ -269,15 +297,51 @@ function cell(k, v) {
   if (typeof v === "number") return n(v);
   return e(v);
 }
-function table(data, keys, dimension = null, search = false) {
+function csvLabel(key, row) {
+  const generic = key === "value" && (row.check || row.field);
+  const name = generic ? "Value" : labels[key] || key;
+  if (
+    [
+      "case_fill",
+      "each_fill",
+      "otif",
+      "late_rate",
+      "previous_case_fill",
+      "gap_pct",
+      "average_gap_pct",
+    ].includes(key)
+  )
+    return name + " (fraction; 1=100%)";
+  if (
+    !generic &&
+    [
+      "value",
+      "billed_inr",
+      "disputed_inr",
+      "sales_value_inr",
+      "cost_per_case",
+      "mrp_inr",
+      "lowest_price_inr",
+      "amount_inr",
+      "price",
+      "dispatch_value",
+      "unit_price_inr",
+    ].includes(key)
+  )
+    return name + " (INR)";
+  return name;
+}
+function table(data, keys, dimension = null, search = false, context = {}) {
   const id = ++state.tableId;
   state.tableMap.set(
     id,
-    data.map((r) =>
-      Object.fromEntries(keys.map((k) => [labels[k] || k, r[k]])),
-    ),
+    data.map((r) => ({
+      ...Object.fromEntries(keys.map((k) => [csvLabel(k, r), r[k]])),
+      ...(r.code ? { "Business code": r.code } : {}),
+      ...(r.snapshot_id ? { "Snapshot row ID": r.snapshot_id } : {}),
+    })),
   );
-  return `${search ? '<div class="panel-body"><input class="inline-input" id="table-search" placeholder="Search these results…" aria-label="Search visible results"></div>' : ""}<div class="table-wrap" data-table-id="${id}"><table><thead><tr>${keys.map((k) => `<th scope="col">${e(labels[k] || k)}</th>`).join("")}${dimension ? '<th scope="col">Evidence</th>' : ""}</tr></thead><tbody>${data.map((r) => `<tr>${keys.map((k) => `<td>${cell(k, r[k])}</td>`).join("")}${dimension ? `<td><button class="text-link" data-drill="${dimension}" data-id="${r.id}" data-name="${e(r.name)}">View orders</button></td>` : ""}</tr>`).join("") || `<tr><td colspan="${keys.length + (dimension ? 1 : 0)}"><div class="empty">No qualifying records for this selection.</div></td></tr>`}</tbody></table></div><div class="table-count"><span>${n(data.length)} rows shown</span><button class="table-export" data-export="${id}" ${!data.length ? "disabled" : ""}>Export this table</button></div>`;
+  return `${search ? '<div class="panel-body"><input class="inline-input" id="table-search" placeholder="Search these results…" aria-label="Search visible results"></div>' : ""}<div class="table-wrap" data-table-id="${id}"><table><thead><tr>${keys.map((k) => `<th scope="col">${e(k === "value" && (data[0]?.check || data[0]?.field) ? "Value" : labels[k] || k)}</th>`).join("")}${dimension ? '<th scope="col">Evidence</th>' : ""}</tr></thead><tbody>${data.map((r, index) => `<tr data-row-index="${index}">${keys.map((k) => `<td>${traceCell(r, k, dimension, context)}</td>`).join("")}${dimension ? `<td>${explainLink("case_fill", "Explain & view orders", { dimension, id: r.id }, context.filters)}</td>` : ""}</tr>`).join("") || `<tr><td colspan="${keys.length + (dimension ? 1 : 0)}"><div class="empty">No qualifying records for this selection.</div></td></tr>`}</tbody></table></div><div class="table-count"><span>${n(data.length)} rows shown · Click underlined values to follow the calculation</span><button class="table-export" data-export="${id}" ${!data.length ? "disabled" : ""}>Export this table</button></div>`;
 }
 function bars(data, key = "case_fill", format = pct, dimension = "region") {
   const max = ["case_fill", "otif"].includes(key)
@@ -295,7 +359,7 @@ function trend(data) {
       pad +
       (width - pad - 15) * (data.length === 1 ? 0.5 : i / (data.length - 1));
   const points = (k) => data.map((r, i) => `${x(i)},${y(r[k])}`).join(" ");
-  return `<div class="panel-body"><svg class="trend" viewBox="0 0 ${width} ${height + 10}" role="img" aria-label="Monthly case fill and OTIF, 0–100 percent scale"><defs><linearGradient id="trend-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#7599ee" stop-opacity=".12"/><stop offset="100%" stop-color="#7599ee" stop-opacity="0"/></linearGradient></defs>${[0, 25, 50, 75, 100].map((v) => `<line x1="30" y1="${y(v / 100)}" x2="680" y2="${y(v / 100)}" stroke="#edf2f8"/><text x="0" y="${y(v / 100) + 3}" fill="#9babc1" font-size="9">${v}%</text>`).join("")}<polygon points="${x(0)},${height} ${points("case_fill")} ${x(data.length - 1)},${height}" fill="url(#trend-fill)"/><polyline points="${points("otif")}" stroke="#b9c8dd" fill="none" stroke-width="2" stroke-dasharray="4 5"/><polyline points="${points("case_fill")}" stroke="#7296ed" fill="none" stroke-width="2.5"/>${data.map((r, i) => `<circle cx="${x(i)}" cy="${y(r.case_fill)}" r="3.5" fill="#7296ed" stroke="white" stroke-width="2"><title>${e(r.name)} · Case fill ${pct(r.case_fill)} · OTIF ${pct(r.otif)}</title></circle>`).join("")}</svg><div class="axis-labels">${data.map((r) => `<span>${e(new Date(r.id + "-01T00:00:00").toLocaleDateString("en-GB", { month: "short", year: data.length > 6 ? "2-digit" : undefined }))}</span>`).join("")}</div></div>`;
+  return `<div class="panel-body"><svg class="trend" viewBox="0 0 ${width} ${height + 10}" role="img" aria-label="Monthly case fill and OTIF, 0–100 percent scale"><defs><linearGradient id="trend-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#7599ee" stop-opacity=".12"/><stop offset="100%" stop-color="#7599ee" stop-opacity="0"/></linearGradient></defs>${[0, 25, 50, 75, 100].map((v) => `<line x1="30" y1="${y(v / 100)}" x2="680" y2="${y(v / 100)}" stroke="#edf2f8"/><text x="0" y="${y(v / 100) + 3}" fill="#9babc1" font-size="9">${v}%</text>`).join("")}<polygon points="${x(0)},${height} ${points("case_fill")} ${x(data.length - 1)},${height}" fill="url(#trend-fill)"/><polyline points="${points("otif")}" stroke="#b9c8dd" fill="none" stroke-width="2" stroke-dasharray="4 5"/><polyline points="${points("case_fill")}" stroke="#7296ed" fill="none" stroke-width="2.5"/>${data.map((r, i) => `<circle cx="${x(i)}" cy="${y(r.case_fill)}" r="3.5" fill="#7296ed" stroke="white" stroke-width="2"><title>${e(r.name)} · Case fill ${pct(r.case_fill)} · OTIF ${pct(r.otif)}</title></circle>`).join("")}</svg><div class="axis-labels">${data.map((r) => `<button class="month-link" data-explain="${e(JSON.stringify({ metric: "case_fill", dimension: "month", id: r.id, _filters: filters() }))}">${e(new Date(r.id + "-01T00:00:00").toLocaleDateString("en-GB", { month: "short", year: data.length > 6 ? "2-digit" : undefined }))}</button>`).join("")}</div></div>`;
 }
 function sourceStatus(name) {
   const s = state.meta.sources?.[name] || {};
@@ -329,7 +393,7 @@ async function overview(f) {
       )
       .join("")}</div>`,
     '<span class="tag amber">NEEDS REVIEW</span>',
-  )}</div>${panel("The service picture over time", "Monthly performance of the selected order cohort", trend(d.trend), '<div class="legend"><span>Case fill rate</span><span class="secondary">OTIF</span></div>', "wide-panel")}${panel("Outlets needing attention", "Lowest case fill · active, non-test outlets", table(d.worst_outlets, ["name", "orders", "case_fill", "each_fill", "otif", "short_cases"], "outlet"), '<a href="#service" class="text-link">Explore all outlets</a>', "wide-panel")}<div class="info-note">Compared with ${date(d.previous_period.from)}–${date(d.previous_period.to)}. ${n(s.missing_delivery)} due orders have no delivery record. ${s.full_orders === 0 ? "No eligible order is fully delivered at line level, so strict order-level OTIF is 0%." : ""} ${n(d.exclusions.not_due_orders)} not-yet-due orders are excluded. Freight uses warehouse geography and all channels; its aggregate unit cost is not a matched shipment rate.</div>`;
+  )}</div>${panel("The service picture over time", "Monthly performance of the selected order cohort", trend(d.trend), '<div class="legend"><span>Case fill rate</span><span class="secondary">OTIF</span></div>', "wide-panel")}${panel("Outlets needing attention", "Lowest case fill · active, non-test outlets", table(d.worst_outlets, ["name", "orders", "case_fill", "each_fill", "otif", "short_cases"], "outlet"), '<a href="#service" class="text-link">Explore all outlets</a>', "wide-panel")}<div class="info-note">Compared with ${date(d.previous_period.from)}–${date(d.previous_period.to)}. ${n(s.missing_delivery)} due orders have no delivery record. ${s.full_orders === 0 ? "No eligible order is fully delivered at line level, so strict order-level OTIF is 0%." : ""} ${n(d.exclusions.not_due_orders)} not-yet-due orders are excluded. Service and credits follow the order’s sales region; freight and inventory follow the warehouse’s region. These differ in ${n(state.meta.order_warehouse_region_mismatches)} source orders. Freight includes all channels and is a period proxy.</div>`;
 }
 async function service(f) {
   const d = await api("service", {
@@ -349,7 +413,7 @@ async function service(f) {
     )
     .join(
       "",
-    )}</select></label></div>${panel("Performance by " + state.dimension, "Both quantity systems. One shared set of definitions.", table(d, ["name", "orders", "case_fill", "each_fill", "otif", "short_cases", "delivered_cases"], state.dimension, true), '<span class="tag">' + n(d.length) + " GROUPS</span>", "wide-panel")}<div class="info-note">Quantities use the order-time case pack. OTIF requires every line in full and arrival on/before planned time. Missing deliveries fail; cancelled and not-yet-due orders are excluded. Click “View orders” for supporting records.</div>`;
+    )}</select></label></div>${panel("Performance by " + state.dimension, "Both quantity systems. One shared set of definitions.", table(d, ["name", "orders", "case_fill", "each_fill", "otif", "short_cases", "delivered_cases"], state.dimension, true), '<span class="tag">' + n(d.length) + " GROUPS</span>", "wide-panel")}<div class="info-note">Quantities use the order-time case pack. OTIF requires every line in full and arrival on/before planned time. Missing deliveries fail; cancelled and not-yet-due orders are excluded. Click a number or “Explain & view orders” for its formula and supporting records.</div>`;
 }
 async function returnsPage(f) {
   const [d, o] = await Promise.all([api("returns", f), api("overview", f)]);
@@ -369,7 +433,7 @@ async function coldPage(f) {
   const d = await api("cold", f);
   const total = d.monthly.reduce((a, r) => a + r.deliveries, 0),
     exc = d.monthly.reduce((a, r) => a + r.excursions, 0);
-  return `<div class="kpi-grid">${kpi("Chilled excursions", n(exc), n(total) + " chilled deliveries", "cold")}${kpi("Excursions per 100", total ? ((100 * exc) / total).toFixed(2) : "—", "Each chilled delivery counted once", "service")}${kpi("Near-expiry stock", n(d.near_expiry_totals.cases), n(d.near_expiry_totals.batches) + " batches · saleable cases", "clock")}${kpi("Cold-chain credits", money(d.cold_credits), "Approved RT06 · return date in period", "returns")}</div>${panel("Temperature excursions", "Chilled deliveries · grouped by dispatch month", table(d.monthly, ["month", "deliveries", "excursions", "per_100"]), '<span class="tag blue">CHILLED PRODUCTS</span>', "wide-panel")}${panel("Stock approaching expiry", "Earliest expiry first · up to 100 batches", table(d.near_expiry, ["warehouse_name", "sku_code", "product_name", "expiry_date", "days_left", "available_cases"]), '<span class="tag amber">NEXT 30 DAYS</span>', "wide-panel")}<div class="info-note">Snapshot: ${date(d.snapshot_date)}. Saleable cases = available minus damaged and blocked. Near expiry means 0–30 days from this snapshot, not today. Inventory has no channel dimension. Chilled follows the source flag; some Frozen SKUs are not flagged chilled.</div>`;
+  return `<div class="kpi-grid">${kpi("Chilled excursions", n(exc), n(total) + " chilled deliveries", "cold")}${kpi("Excursions per 100", total ? ((100 * exc) / total).toFixed(2) : "—", "Each chilled delivery counted once", "service")}${kpi("Near-expiry stock", n(d.near_expiry_totals.cases), d.snapshot_date ? n(d.near_expiry_totals.batches) + " batches · saleable cases" : "No inventory snapshot for this period", "clock")}${kpi("Cold-chain credits", money(d.cold_credits), "Approved RT06 · return date in period", "returns")}</div>${panel("Temperature excursions", "Chilled deliveries · grouped by dispatch month", table(d.monthly, ["month", "deliveries", "excursions", "per_100"]), '<span class="tag blue">CHILLED PRODUCTS</span>', "wide-panel")}${panel("Stock approaching expiry", "Earliest expiry first · up to 100 batches", table(d.near_expiry, ["warehouse_name", "sku_code", "product_name", "batch_id", "expiry_date", "days_left", "available_cases"]), '<span class="tag amber">NEXT 30 DAYS</span>', "wide-panel")}<div class="info-note">Snapshot: ${date(d.snapshot_date)}. Saleable cases = available minus damaged and blocked. Near expiry means 0–30 days from this snapshot, not today. Inventory has no channel dimension. Chilled follows the source flag; some Frozen SKUs are not flagged chilled.</div>`;
 }
 async function freightPage(f) {
   const d = await api("freight", f);
@@ -458,8 +522,18 @@ function trustPage() {
       m.header_mismatches,
       "Verified at ₹1 tolerance; dictionary warnings are checked against data.",
     ],
+    [
+      "Sales / warehouse region disagreements",
+      m.order_warehouse_region_mismatches,
+      "Service uses the order’s sales region; freight and inventory use warehouse geography.",
+    ],
+    [
+      "Quantities without delivery records",
+      m.reported_delivery_without_record,
+      "Reported delivered quantities exist without a matching delivery record; these orders cannot pass OTIF.",
+    ],
   ];
-  return `<div class="integration-grid"><article class="integration">${icon("database")}<h3>Operational database</h3><p>${n(m.source_orders)} orders · ${n(m.source_lines)} lines<br>${date(m.data_start)}–${date(m.as_of)}</p><strong>Read-only source · indexed reporting facts</strong></article>${["freight", "prices"].map((key, i) => `<article class="integration">${icon(i ? "pricing" : "truck")}<h3>${i ? "BazaarPulse snapshot" : "Carrier billing API"}</h3><p>${n(m.sources[key].records)} records · ${e(m.sources[key].state)}<br>${m.sources[key].complete ? "Complete source snapshot" : "Snapshot incomplete or not loaded"}</p><strong>${i ? "Robots policy · documented pagination" : "Cursor pagination · bounded retry & backoff"}</strong></article>`).join("")}</div><div class="quality-grid">${cards.map(([label, value, text]) => `<article class="quality-card"><div class="label">${e(label)}</div><strong class="numeric">${n(value)}</strong><p>${e(text)}</p></article>`).join("")}</div>${panel("How to read the numbers", "Shared definitions and assumptions across every view", `<div class="definitions">${definitions()}</div>`, null, "wide-panel")}${panel("Boundaries worth knowing", "Where investigation and production work begin", `<div class="panel-body"><ul class="scope-list"><li>Warehouse freight per case compares period aggregates. Invoices do not establish shipment-level carrier joins; carrier returns or delivered-case attribution would require new data.</li><li>Only exact product/category/pack price matches are accepted. Ambiguous combos, out-of-stock or stale observations are held out. This is same-product retail positioning, not cross-brand substitution.</li><li>AI can select analytics tools, not write SQL, change data, or access contacts. Missing keys and provider failures remain visible.</li><li>Region filters are views, not authorization. Production needs access control, incremental ingestion, reconciliation and monitoring.</li><li>No weather-based causal claims, forecasts or automated business actions.</li></ul></div>`, null, "wide-panel")}`;
+  return `<div class="integration-grid"><article class="integration">${icon("database")}<h3>Operational database</h3><p>${n(m.source_orders)} orders · ${n(m.source_lines)} lines<br>${date(m.data_start)}–${date(m.as_of)}</p><strong>Read-only source · indexed reporting facts</strong></article>${["freight", "prices"].map((key, i) => `<article class="integration">${icon(i ? "pricing" : "truck")}<h3>${i ? "BazaarPulse snapshot" : "Carrier billing API"}</h3><p>${n(m.sources[key].records)} records · ${e(m.sources[key].state)}<br>${m.sources[key].complete ? "Complete source snapshot" : "Snapshot incomplete or not loaded"}</p><strong>${i ? "Robots policy · documented pagination" : "Cursor pagination · bounded retry & backoff"}</strong></article>`).join("")}</div><div class="quality-grid">${cards.map(([label, value, text]) => `<button class="quality-card quality-button" data-explain="${e(JSON.stringify({ metric: "quality", kind: qualityKinds[label] }))}"><div class="label">${e(label)}</div><strong class="numeric">${n(value)}</strong><p>${e(text)}</p><span class="text-link">Inspect source records</span></button>`).join("")}</div>${panel("How to read the numbers", "Shared definitions and assumptions across every view", `<div class="definitions">${definitions()}</div>`, null, "wide-panel")}${panel("Boundaries worth knowing", "Where investigation and production work begin", `<div class="panel-body"><ul class="scope-list"><li>Warehouse freight per case compares period aggregates. Invoices do not establish shipment-level carrier joins; carrier returns or delivered-case attribution would require new data.</li><li>Only exact product/category/pack price matches are accepted. Ambiguous combos, out-of-stock or stale observations are held out. This is same-product retail positioning, not cross-brand substitution.</li><li>AI can select analytics tools, not write SQL, change data, or access contacts. Missing keys and provider failures remain visible.</li><li>Region filters are views, not authorization. Production needs access control, incremental ingestion, reconciliation and monitoring.</li><li>No weather-based causal claims, forecasts or automated business actions.</li></ul></div>`, null, "wide-panel")}`;
 }
 async function render() {
   const generation = ++state.generation;
@@ -580,7 +654,7 @@ function answerPanel(d) {
       .map((k) => `<span class="chip">${e(k)}: ${e(f[k])}</span>`)
       .join(
         "",
-      )}${f.warehouse ? `<span class="chip">${e(state.meta.warehouses.find((w) => w.warehouse_id === Number(f.warehouse))?.warehouse_name || f.warehouse)}</span>` : ""}</div>${d.caveat ? `<div class="caveat">${e(d.caveat)}</div>` : ""}${d.method ? `<details><summary class="muted">How this was calculated</summary><p class="muted">${e(d.method)}</p></details>` : ""}</div>${keys.length ? table(d.rows, keys) : ""}${d.secondary_rows?.length ? `<div class="section-note">Carrier billed totals (no carrier case denominator available)</div>${table(d.secondary_rows, ["name", "billed_inr", "disputed_inr", "invoice_count"])}` : ""}${d.reasons?.length ? `<div class="section-note">Recorded shortage reasons: ${d.reasons.map((r) => `${e(r.reason)}: ${n(r.short_cases)} cases`).join(" · ")}</div>` : ""}`,
+      )}${f.warehouse ? `<span class="chip">${e(state.meta.warehouses.find((w) => w.warehouse_id === Number(f.warehouse))?.warehouse_name || f.warehouse)}</span>` : ""}</div>${d.caveat ? `<div class="caveat">${e(d.caveat)}</div>` : ""}${d.method ? `<details><summary class="muted">How this was calculated</summary><p class="muted">${e(d.method)}</p></details>` : ""}</div>${keys.length ? table(d.rows, keys, d.dimension || null, false, { filters: f, city: d.city, max_age: d.max_age_days }) : ""}${d.secondary_rows?.length ? `<div class="section-note">Carrier billed totals (no carrier case denominator available)</div>${table(d.secondary_rows, ["name", "billed_inr", "disputed_inr", "invoice_count"], null, false, { filters: f })}` : ""}${d.reasons?.length ? `<div class="section-note">Recorded shortage reasons: ${d.reasons.map((r) => `${e(r.reason)}: ${n(r.short_cases)} cases`).join(" · ")}</div>` : ""}`,
     `<span class="tag ${d.supported ? "green" : "amber"}">${d.supported ? "SOURCE-BACKED" : "NEEDS CLARIFICATION"}</span>`,
     "wide-panel",
   );
@@ -621,7 +695,18 @@ async function ask(question) {
   }
 }
 function exportTable(id) {
-  const records = state.tableMap.get(Number(id));
+  let records = state.tableMap.get(Number(id));
+  const tableView = document.querySelector(
+    '[data-table-id="' + Number(id) + '"]',
+  );
+  if (tableView) {
+    const hidden = new Set(
+      [...tableView.querySelectorAll("tbody tr[hidden]")].map((r) =>
+        Number(r.dataset.rowIndex),
+      ),
+    );
+    records = records?.filter((r, i) => !hidden.has(i));
+  }
   if (!records?.length) return;
   const keys = Object.keys(records[0]);
   const quote = (v) => '"' + String(v ?? "").replaceAll('"', '""') + '"';
@@ -670,35 +755,22 @@ function pollSources() {
   if (!state.poll) state.poll = setInterval(syncStatus, 3000);
 }
 async function drill(button) {
-  $("#drill-title").textContent = button.dataset.name + " · Order evidence";
-  $("#drill-body").innerHTML =
-    '<div class="loading">Loading source orders…</div>';
-  $("#drill").showModal();
-  try {
-    const d = await api("evidence", {
-      ...filters(),
-      dimension: button.dataset.drill,
-      id: button.dataset.id,
-    });
-    $("#drill-body").innerHTML = table(d, [
-      "order_number",
-      "order_date",
-      "outlet_name",
-      "order_status",
-      "ordered_cases",
-      "delivered_cases",
-      "otif",
-      "delay",
-      "planned_at",
-      "arrived_at",
-    ]);
-  } catch (err) {
-    $("#drill-body").textContent = err.message;
-  }
+  return openCalculation({
+    metric: "case_fill",
+    dimension: button.dataset.drill,
+    id: button.dataset.id,
+    _filters: filters(),
+  });
 }
 document.addEventListener("click", async (ev) => {
   const close = ev.target.closest("[data-close]");
   if (close) $("#" + close.dataset.close).close();
+  const calculation = ev.target.closest("[data-explain]");
+  if (calculation)
+    openCalculation(
+      JSON.parse(calculation.dataset.explain),
+      !!calculation.closest("#metric-dialog"),
+    );
   const dimension = ev.target.closest("[data-dimension]");
   if (dimension) {
     state.dimension = dimension.dataset.dimension;
@@ -765,6 +837,18 @@ document.addEventListener("input", (ev) => {
     document
       .querySelectorAll("#content tbody tr")
       .forEach((r) => (r.hidden = !r.textContent.toLowerCase().includes(q)));
+    const wrap = ev.target.closest(".panel")?.querySelector("[data-table-id]");
+    if (wrap) {
+      const visible = [
+        ...wrap.querySelectorAll("tbody tr[data-row-index]"),
+      ].filter((r) => !r.hidden).length;
+      const total =
+        state.tableMap.get(Number(wrap.dataset.tableId))?.length || 0;
+      const footer = wrap.nextElementSibling;
+      footer.querySelector("span").textContent =
+        visible + " of " + total + " rows match the search";
+      footer.querySelector("button").disabled = visible === 0;
+    }
   }
 });
 $("#filters").addEventListener("change", (ev) => {
@@ -798,12 +882,326 @@ window.addEventListener("hashchange", () => {
   window.scrollTo({ top: 0, behavior: "auto" });
   render();
 });
+
+const qualityKinds = {
+  "Timestamp disagreements": "delay_mismatches",
+  "Test outlets excluded": "test_outlets",
+  "Outlet records excluded": "excluded_outlets",
+  "Negative return quantities": "negative_returns",
+  "Duplicate GST groups": "duplicate_gst_groups",
+  "Header / line mismatches": "header_mismatches",
+  "Sales / warehouse region disagreements": "order_warehouse_region_mismatches",
+  "Quantities without delivery records": "reported_delivery_without_record",
+};
+Object.assign(labels, {
+  sales_region: "Order sales region",
+  warehouse_region: "Warehouse region",
+  outlet_code: "Outlet code",
+  is_deleted: "Soft-deleted",
+  is_test: "Test/migration",
+  duplicate_group: "Identity group",
+  line_value: "Summed line value",
+  header_difference: "Header − lines (INR)",
+  supplied_delay: "Supplied delay (minutes)",
+});
+const detailStack = [];
+let detailGeneration = 0;
+Object.assign(labels, {
+  check: "Check",
+  count: "Count",
+  field: "Original field",
+  qty_uom: "Booked unit",
+  case_pack_at_order: "Units per case at order",
+  ordered_qty: "Ordered quantity",
+  delivered_qty: "Delivered quantity",
+  unit_price_inr: "Price per booked unit",
+  line_discount_pct: "Discount (%)",
+  dispatch_value: "Delivered line value",
+  short_reason_code: "Shortage reason",
+  in_full: "Every line in full",
+  return_id: "Credit-line ID",
+  return_qty: "Original returned qty",
+  snapshot_id: "Snapshot row ID",
+  snapshot_date: "Stock as of",
+  raw_available_cases: "Available cases",
+  damaged_cases: "Damaged cases",
+  blocked_cases: "Blocked cases",
+  saleable_cases: "Saleable cases",
+  effective_from: "MRP valid from",
+  effective_to: "MRP valid through",
+  selection: "Used in comparison?",
+  pack: "Pack size",
+  dispatched_at: "Dispatched (IST)",
+  delivery_id: "Delivery ID",
+  temperature_excursion_flag: "Excursion recorded",
+  on_hand_cases: "On hand",
+  allocated_cases: "Allocated",
+});
+function exactNumber(value) {
+  return value == null
+    ? "Unknown"
+    : Number(value).toLocaleString("en-IN", { maximumFractionDigits: 8 });
+}
+function exactValue(value, format = "number") {
+  if (value == null) return "Not calculable";
+  if (format === "percent") return exactNumber(value * 100) + "%";
+  if (format === "currency")
+    return (
+      "₹" +
+      Number(value).toLocaleString("en-IN", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 8,
+      })
+    );
+  return exactNumber(value);
+}
+function explainLink(metric, html, extra = {}, scope) {
+  const payload = {
+    metric,
+    city: state.city,
+    max_age: state.age,
+    ...extra,
+    _filters: scope || filters(),
+  };
+  return `<button class="number-link" data-explain="${e(JSON.stringify(payload))}" title="Explain this number">${html}</button>`;
+}
+function traceCell(r, key, dimension, context = {}) {
+  let html = cell(key, r[key]);
+  if (key === "value" && (r.check || r.field))
+    html =
+      typeof r[key] === "number" ? exactNumber(r[key]) : e(r[key] ?? "Missing");
+  if (
+    context.exact &&
+    typeof r[key] === "number" &&
+    !(key === "value" && (r.check || r.field))
+  ) {
+    if (
+      [
+        "case_fill",
+        "each_fill",
+        "otif",
+        "gap_pct",
+        "previous_case_fill",
+        "late_rate",
+      ].includes(key)
+    )
+      html = exactValue(r[key], "percent");
+    else if (
+      [
+        "value",
+        "amount_inr",
+        "billed_inr",
+        "disputed_inr",
+        "mrp_inr",
+        "lowest_price_inr",
+        "cost_per_case",
+        "sales_value_inr",
+        "price",
+        "unit_price_inr",
+        "dispatch_value",
+        "line_value",
+        "header_difference",
+      ].includes(key)
+    )
+      html = exactValue(r[key], "currency");
+    else html = exactNumber(r[key]);
+  }
+  if (key === "name" && r.code)
+    html += '<small class="business-code">' + e(r.code) + "</small>";
+  const scope = context.filters || filters();
+  const location = {
+    city: context.city || state.city,
+    max_age: context.max_age ?? state.age,
+  };
+  if (
+    ["snapshot_id", "delivery_id", "return_id", "order_id", "id"].includes(
+      key,
+    ) &&
+    r[key] != null
+  )
+    html = e(r[key]);
+  if (key === "effective_to" && r[key] == null) html = "Open-ended";
+  if (key === "order_number" && r.order_id)
+    return explainLink("order", html, { order: r.order_id }, scope);
+  if (key === "invoice_id")
+    return explainLink(
+      "invoice",
+      html,
+      {
+        invoice: r.invoice_id,
+        ...(context.carrier ? { carrier: context.carrier } : {}),
+      },
+      scope,
+    );
+  if (
+    r.snapshot_id &&
+    [
+      "sku_code",
+      "available_cases",
+      "saleable_cases",
+      "raw_available_cases",
+    ].includes(key)
+  )
+    return explainLink(
+      "inventory_batch",
+      html,
+      { snapshot: r.snapshot_id },
+      scope,
+    );
+  if (
+    r.sku_code &&
+    "mrp_inr" in r &&
+    [
+      "sku_code",
+      "gap_pct",
+      "lowest_price_inr",
+      "mrp_inr",
+      "match_status",
+    ].includes(key)
+  )
+    return explainLink(
+      "price_gap",
+      html,
+      { sku: r.sku_code, ...location },
+      scope,
+    );
+  if ("average_gap_pct" in r && key === "average_gap_pct")
+    return explainLink(
+      "price_category",
+      html,
+      { price_category: r.category, ...location },
+      scope,
+    );
+  if (r.carrier_id && ["billed_inr", "disputed_inr", "name"].includes(key))
+    return explainLink(
+      key === "disputed_inr" ? "disputed_freight" : "carrier_freight",
+      html,
+      { carrier: r.carrier_id },
+      scope,
+    );
+  if (
+    r.warehouse_code &&
+    r.id &&
+    [
+      "cost_per_case",
+      "billed_inr",
+      "disputed_inr",
+      "invoice_count",
+      "name",
+    ].includes(key)
+  )
+    return explainLink(
+      {
+        cost_per_case: "freight_per_case",
+        billed_inr: "billed_freight",
+        disputed_inr: "disputed_freight",
+        invoice_count: "freight_invoices",
+        name: "freight_per_case",
+      }[key],
+      html,
+      { dimension: "warehouse", id: r.id },
+      scope,
+    );
+  if (
+    dimension &&
+    [
+      "case_fill",
+      "each_fill",
+      "otif",
+      "short_cases",
+      "ordered_cases",
+      "delivered_cases",
+      "orders",
+      "name",
+    ].includes(key)
+  )
+    return explainLink(
+      key === "name" ? "case_fill" : key,
+      html,
+      { dimension, id: r.id },
+      scope,
+    );
+  if (r.month && ["excursions", "deliveries", "per_100"].includes(key))
+    return explainLink(
+      {
+        excursions: "excursions",
+        deliveries: "chilled_deliveries",
+        per_100: "excursions_per_100",
+      }[key],
+      html,
+      { month: r.month },
+      scope,
+    );
+  if (key === "value" && (r.category || r.reasons) && !r.check && !r.field)
+    return explainLink(
+      "credit_total",
+      html,
+      {
+        credit_category: r.category || r.name,
+        status: r.status || "APPROVED",
+        ...(r.return_reason_code ? { reason: r.return_reason_code } : {}),
+      },
+      scope,
+    );
+  return html;
+}
+async function openCalculation(trace, nested = false) {
+  const generation = ++detailGeneration;
+  const scope = trace._filters || filters();
+  const params = { ...scope, ...trace };
+  delete params._filters;
+  if (!nested) detailStack.length = 0;
+  detailStack.push(trace);
+  const dialog = $("#metric-dialog");
+  if (!dialog.open) dialog.showModal();
+  $("#metric-title").textContent = "Calculation & source evidence";
+  $("#metric-body").innerHTML =
+    '<div class="loading">Following this number to its source records…</div>';
+  $("#metric-back").hidden = detailStack.length < 2;
+  try {
+    const d = await api("metric-detail", params);
+    if (generation !== detailGeneration) return;
+    $("#metric-title").textContent = d.title;
+    const f = d.filters;
+    const scopeLabels = [
+      ...(trace.dimension === "month" ? ["Orders placed in " + trace.id] : []),
+      ...(d.metric.startsWith("price")
+        ? [
+            trace.city || state.city,
+            "Observation age ≤ " + (trace.max_age ?? state.age) + " days",
+          ]
+        : []),
+      ...(d.scope_label ? [d.scope_label] : []),
+      state.meta.regions.find((r) => r.region_id === Number(f.region))
+        ?.region_name || "All regions",
+      state.meta.warehouses.find((r) => r.warehouse_id === Number(f.warehouse))
+        ?.warehouse_name || "All warehouses",
+      f.channel || "All channels",
+    ];
+    const result = exactValue(d.value, d.format);
+    $("#metric-body").innerHTML =
+      `<div class="detail-scope"><span>${date(f.from)} – ${date(f.to)}</span>${scopeLabels.map((x) => `<span>${e(x)}</span>`).join("")}</div><div class="calculation-result"><div><span class="eyebrow">CALCULATED VALUE</span><strong class="numeric">${result}${d.unit ? ` <small class="detail-unit">${e(d.unit)}</small>` : ""}</strong></div><span class="tag blue">SOURCE-BASED CALCULATION</span></div><div class="formula-box"><h3>How this number is calculated</h3><p class="formula">${e(d.formula)}</p><div class="operand-grid">${d.operands.map((v) => `<div><span>${e(v.label)}</span><strong class="numeric">${exactValue(v.value, v.format)}</strong></div>`).join("")}</div><p>${e(d.explanation)}</p></div><div class="detail-basis"><strong>Date & scope:</strong> ${e(d.basis)}</div>${d.comparison ? `<div class="detail-basis"><strong>Comparison:</strong> ${date(d.comparison.period.from)} – ${date(d.comparison.period.to)} · ${exactValue(d.comparison.value, d.format)}${d.comparison.change_pp != null ? " · " + (d.comparison.change_pp > 0 ? "+" : "") + exactNumber(d.comparison.change_pp) + " percentage points" : ""}. ${e(d.comparison.note)}</div>` : ""}${d.warnings.map((w) => `<div class="caveat">${e(w)}</div>`).join("")}<p class="detail-rounding">${e(d.rounding)}</p>${d.sections.map((part) => panel(e(part.title), part.rows[0]?.field ? `${n(part.rows.length)} original source fields shown.` : part.rows[0]?.check ? `${n(part.rows.length)} checks shown. Counts may overlap and should not be added together.` : `${n(part.rows.length)} of ${n(part.total)} matching records shown. Calculated totals use all ${n(part.total)} records.`, table(part.rows, part.columns, null, false, { filters: f, exact: true, carrier: trace.carrier, city: trace.city, max_age: trace.max_age }), null, "wide-panel")).join("")}<div class="section-note">Source: ${d.source_tables.map(e).join(" · ")}</div>`;
+    dialog.scrollTop = 0;
+  } catch (err) {
+    if (generation === detailGeneration)
+      $("#metric-body").innerHTML =
+        `<div class="error-note">${e(err.message)}</div>`;
+  }
+}
+$("#metric-back").addEventListener("click", () => {
+  if (detailStack.length < 2) return;
+  detailStack.pop();
+  const previous = detailStack.pop();
+  openCalculation(previous, true);
+});
+
 async function init() {
   document
     .querySelectorAll("[data-icon]")
     .forEach((el) => (el.innerHTML = icon(el.dataset.icon)));
   try {
     state.meta = await api("meta");
+    if (!state.meta.assistant.configured) state.mode = "local";
     $("#asof").textContent = "Data through " + date(state.meta.as_of);
     $("#sidebar-sources").textContent =
       `${1 + Object.values(state.meta.sources).filter((s) => s.records > 0).length} sources connected`;

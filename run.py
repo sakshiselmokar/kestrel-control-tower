@@ -20,6 +20,8 @@ from app.questions import answer, EXAMPLES
 from app.external import ExternalData
 from app.commercial import freight_report,pricing_report
 from app.assistant import Assistant
+from app.explain import metric_detail
+from app.source_pages import source_page
 
 ROOT=Path(__file__).resolve().parent
 
@@ -59,14 +61,14 @@ class Handler(BaseHTTPRequestHandler):
                 elif url.path=='/api/why':result=a.why(f)
                 elif url.path=='/api/freight':result=freight_report(a,self.server.external,f)
                 elif url.path=='/api/pricing':result=pricing_report(a,self.server.external,f,params.get('city','Mumbai'),params.get('max_age','14'),params.get('limit','20'))
+                elif url.path=='/api/metric-detail':result=metric_detail(a,self.server.external,f,params)
                 else:return self.send(404,{'error':'Unknown API endpoint.'})
                 return self.send(200,result)
             if url.path.startswith('/sources/pricing/') and self.server.external.pack:
                 relative=url.path[len('/sources/pricing/'):]
                 root=(self.server.external.pack/'bazaarpulse_site').resolve()
-                file=(root/relative).resolve()
-                if not file.is_relative_to(root) or file.suffix!='.html' or not file.is_file():return self.send(404,{'error':'Source page not found.'})
-                content=file.read_text().replace('href="/','href="/sources/pricing/').encode()
+                try:content=source_page(root,relative,url.query,self.server.external.get('prices')).encode()
+                except ValueError as err:return self.send(404,{'error':str(err)})
                 return self.send(200,content,'text/html; charset=utf-8')
             files={'/':'index.html','/app.js':'app.js','/style.css':'style.css','/favicon.svg':'favicon.svg'}
             if url.path not in files:return self.send(404,{'error':'Not found.'})

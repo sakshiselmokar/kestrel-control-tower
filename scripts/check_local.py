@@ -34,3 +34,27 @@ if args.llm:
     assert follow['llm_called'] and follow['supported']
     assert follow['analyses'][0]['filters']['region']==2 and follow['analyses'][0]['filters']['from']=='2026-05-01'
     print('PASS live OpenRouter follow-up',flush=True)
+# Exact explanation values must reconcile with the endpoints used by cards.
+from urllib.parse import urlencode
+metrics={
+ 'case_fill':summary['case_fill'],'each_fill':summary['each_fill'],'otif':summary['otif'],
+ 'approved_credits':summary['approved_credits'],'credit_ratio':summary['credit_ratio'],
+ 'freight_per_case':f['summary']['cost_per_case'],'billed_freight':f['summary']['billed_inr'],
+ 'disputed_freight':f['summary']['disputed_inr'],'freight_invoices':f['summary']['invoice_count']}
+for metric,expected in metrics.items():
+ d=get('/api/metric-detail?'+urlencode({'metric':metric}))
+ assert abs(d['value']-expected)<1e-7,(metric,d['value'],expected)
+ assert d['formula'] and d['operands'] and d['source_tables']
+ print('PASS calculation click',metric,flush=True)
+for key in ('delay_mismatches','test_outlets','excluded_outlets','negative_returns','duplicate_gst_groups','header_mismatches','order_warehouse_region_mismatches','reported_delivery_without_record'):
+ d=get('/api/metric-detail?'+urlencode({'metric':'quality','kind':key}))
+ assert d['value']==meta[key]
+ print('PASS source-quality click',key,flush=True)
+# The chart keeps its original quarter-wide due cutoff when drilling into May.
+trend=next(r for r in get('/api/overview')['trend'] if r['id']=='2026-05')
+d=get('/api/metric-detail?metric=case_fill&dimension=month&id=2026-05')
+assert abs(d['value']-trend['case_fill'])<1e-12
+for listing_id in ('387','458','777'):
+ with urlopen(args.url+'/sources/pricing/product/'+listing_id+'.html',timeout=10) as response:
+  assert 'missing this product' in response.read().decode()
+print('PASS chart cohort and three missing-detail fallbacks',flush=True)

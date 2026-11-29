@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from .metrics import local_timestamp, delay_minutes
 
-SCHEMA_VERSION = '7'
+SCHEMA_VERSION = '9'
 
 
 def connect(path):
@@ -50,6 +50,10 @@ def prepare(source, cache_dir):
       CASE WHEN outlet_code LIKE 'TST%' OR lower(outlet_name) LIKE '%test%' OR lower(outlet_name) LIKE '%migration%'
         OR lower(outlet_name) LIKE '%do not use%' THEN 1 ELSE 0 END AS is_test FROM src.outlets;
     CREATE UNIQUE INDEX outlet_id_idx ON outlets(outlet_id);
+    CREATE TABLE duplicate_outlets AS SELECT o.outlet_id,o.outlet_code,o.outlet_name,
+      DENSE_RANK() OVER (ORDER BY o.gst_number) duplicate_group
+      FROM src.outlets o WHERE o.gst_number IS NOT NULL AND o.gst_number!=''
+      AND o.gst_number IN (SELECT gst_number FROM src.outlets WHERE gst_number IS NOT NULL AND gst_number!='' GROUP BY gst_number HAVING COUNT(*)>1);
     CREATE TABLE regions AS SELECT region_id,region_name FROM src.regions;
     CREATE TABLE warehouses AS SELECT warehouse_id,warehouse_code,warehouse_name,region_id FROM src.warehouses;
     CREATE TABLE routes AS SELECT route_id,route_code,route_name FROM src.routes;
@@ -62,7 +66,7 @@ def prepare(source, cache_dir):
       temperature_excursion_flag,telematics_vendor FROM src.deliveries;
     CREATE INDEX delivery_order_idx ON delivery_fact(order_id);
     CREATE TABLE line_fact AS SELECT l.order_line_id,l.order_id,l.product_id,l.qty_uom,l.case_pack_at_order,
-      l.ordered_qty,l.delivered_qty,l.short_reason_code,l.line_value_inr,
+      l.ordered_qty,l.delivered_qty,l.short_reason_code,l.line_value_inr,l.unit_price_inr,l.line_discount_pct,
       CASE WHEN l.qty_uom IN ('CASE','EACH') AND l.case_pack_at_order>0 AND l.ordered_qty>0
         AND l.delivered_qty>=0 AND l.delivered_qty<=l.ordered_qty THEN 1 ELSE 0 END AS valid_qty,
       CASE WHEN l.qty_uom='CASE' THEN l.ordered_qty WHEN l.qty_uom='EACH' THEN l.ordered_qty*1.0/NULLIF(l.case_pack_at_order,0) END AS ordered_cases,
@@ -121,6 +125,8 @@ def prepare(source, cache_dir):
         'duplicate_gst_groups': c.execute("SELECT COUNT(*) FROM (SELECT gst_number FROM src.outlets WHERE gst_number IS NOT NULL AND gst_number!='' GROUP BY gst_number HAVING COUNT(*)>1)").fetchone()[0],
         'invalid_quantity_lines': c.execute('SELECT COUNT(*) FROM line_fact WHERE valid_qty=0').fetchone()[0],
         'unjoined_returns': c.execute('SELECT COUNT(*) FROM src.returns_credit_notes').fetchone()[0] - c.execute('SELECT COUNT(*) FROM return_fact').fetchone()[0],
+        'order_warehouse_region_mismatches': c.execute('SELECT COUNT(*) FROM order_fact o JOIN warehouses w USING(warehouse_id) WHERE o.region_id!=w.region_id').fetchone()[0],
+        'reported_delivery_without_record': c.execute('SELECT COUNT(*) FROM order_fact WHERE delivery_id IS NULL AND delivered_cases>0').fetchone()[0],
         'build_seconds': round(time.monotonic()-t,2),
     }
     c.executemany('INSERT INTO metadata VALUES (?,?)', [(k,json.dumps(v)) for k,v in meta.items()])

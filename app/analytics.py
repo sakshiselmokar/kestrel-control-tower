@@ -63,6 +63,8 @@ class Analytics:
     def where(f, alias='o', field='order_date', service=True):
         clauses = [f'{alias}.eligible=1', f'{alias}.{field} BETWEEN ? AND ?']
         vals = [f['from'],f['to']]
+        if f.get('_order_month') and alias=='o' and field=='order_date':
+            clauses.append('substr(o.order_date,1,7)=?');vals.append(f['_order_month'])
         if service:
             clauses += [f'{alias}.valid_qty=1', f'{alias}.requested_delivery_date<=?']
             vals.append(f['to'])
@@ -88,9 +90,9 @@ class Analytics:
         r = dict(c.execute(f'''SELECT COUNT(*) orders,COALESCE(SUM(ordered_cases),0) ordered_cases,
           COALESCE(SUM(delivered_cases),0) delivered_cases,COALESCE(SUM(ordered_eaches),0) ordered_eaches,
           COALESCE(SUM(delivered_eaches),0) delivered_eaches,COALESCE(SUM(otif),0) otif_orders,
-          SUM(CASE WHEN delivery_id IS NULL THEN 1 ELSE 0 END) missing_delivery,
-          SUM(CASE WHEN delay>0 THEN 1 ELSE 0 END) late_orders,
-          SUM(CASE WHEN delay>120 THEN 1 ELSE 0 END) very_late_orders,SUM(in_full) full_orders
+          COALESCE(SUM(CASE WHEN delivery_id IS NULL THEN 1 ELSE 0 END),0) missing_delivery,
+          COALESCE(SUM(CASE WHEN delay>0 THEN 1 ELSE 0 END),0) late_orders,
+          COALESCE(SUM(CASE WHEN delay>120 THEN 1 ELSE 0 END),0) very_late_orders,COALESCE(SUM(in_full),0) full_orders
           FROM order_fact o WHERE {wh}''', p).fetchone())
         r['case_fill'] = ratio(r['delivered_cases'],r['ordered_cases'])
         r['each_fill'] = ratio(r['delivered_eaches'],r['ordered_eaches'])
@@ -110,9 +112,10 @@ class Analytics:
         if dimension not in DIMENSIONS or metric not in ('case_fill','each_fill','otif','short_cases'):
             raise ValueError('Unsupported dimension or metric.')
         key,label,join = DIMENSIONS[dimension]
+        business_key={'outlet':'x.outlet_code','warehouse':'w.warehouse_code','route':'r.route_code'}.get(dimension,'NULL')
         wh,p = self.where(f)
         with closing(connect(self.path)) as c:
-            result = rows(c,f'''SELECT {key} id,{label} name,COUNT(*) orders,
+            result = rows(c,f'''SELECT {key} id,{label} name,{business_key} code,COUNT(*) orders,
                 SUM(ordered_cases) ordered_cases,SUM(delivered_cases) delivered_cases,
                 SUM(ordered_eaches) ordered_eaches,SUM(delivered_eaches) delivered_eaches,
                 SUM(otif) otif_orders,SUM(CASE WHEN delay>120 THEN 1 ELSE 0 END) very_late,
@@ -139,8 +142,8 @@ class Analytics:
                 WHERE order_date BETWEEN ? AND ? AND eligible=0 GROUP BY order_status''',(f['from'],f['to']))
             # Report invalid/due exclusions within the selected regional/channel scope.
             wbase,pbase=self.where(f,service=False)
-            exclusions=dict(c.execute(f'''SELECT SUM(valid_qty!=1) invalid_orders,
-                SUM(requested_delivery_date>? OR requested_delivery_date IS NULL) not_due_orders
+            exclusions=dict(c.execute(f'''SELECT COALESCE(SUM(valid_qty!=1),0) invalid_orders,
+                COALESCE(SUM(requested_delivery_date>? OR requested_delivery_date IS NULL),0) not_due_orders
                 FROM order_fact o WHERE {wbase}''',[f['to']]+pbase).fetchone())
         return {'filters':f,'summary':current,'previous':previous,'previous_period':{'from':a,'to':b},
                 'regions':self.service(f),'trend':sorted(self.service(f,'month'),key=lambda x:x['id']),
@@ -179,7 +182,7 @@ class Analytics:
             for k in ('region','warehouse'):
                 if k in f: cond.append(f'{k}_id=?');pr.append(f[k])
             clause=' AND '.join(cond)
-            inventory=rows(c,f'''SELECT warehouse_name,sku_code,product_name,category,batch_id,expiry_date,
+            inventory=rows(c,f'''SELECT snapshot_id,snapshot_date,warehouse_id,product_id,warehouse_name,sku_code,product_name,category,batch_id,expiry_date,
                 saleable_cases AS available_cases,CAST(julianday(expiry_date)-julianday(snapshot_date) AS INTEGER) days_left
                 FROM inventory WHERE {clause} AND saleable_cases>0
                 AND julianday(expiry_date)-julianday(snapshot_date) BETWEEN 0 AND 30
@@ -187,10 +190,11 @@ class Analytics:
             totals=dict(c.execute(f'''SELECT COUNT(*) batches,COALESCE(SUM(saleable_cases),0) cases
                 FROM inventory WHERE {clause} AND saleable_cases>0
                 AND julianday(expiry_date)-julianday(snapshot_date) BETWEEN 0 AND 30''',pr).fetchone())
+        if snap is None:totals={'batches':None,'cases':None}
         for r in monthly:r['per_100']=100*r['excursions']/r['deliveries']
         credits=[r for r in self.returns(f)['details'] if r['return_reason_code'].startswith('RT06') and r['status']=='APPROVED']
         return {'monthly':monthly,'snapshot_date':snap,'near_expiry':inventory,'near_expiry_totals':totals,
-                'cold_credits':sum(r['value'] for r in credits),'inventory_channel_filter_applies':False}
+                'cold_credits':sum(r['value'] for r in credits),'inventory_channel_filter_applies':False,'inventory_available':snap is not None}
 
     def evidence(self,f,dimension,identifier):
         if dimension not in ('region','warehouse','route','outlet'):raise ValueError('Invalid drill-down.')

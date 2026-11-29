@@ -83,7 +83,7 @@ def execute(spec,a,external):
         dimension=spec.get('dimension','region');metric=spec.get('metric','case_fill')
         data=a.service(f,dimension,metric,1000)
         data.sort(key=lambda r:r[metric] if r[metric] is not None else -1,reverse=spec.get('sort','asc')=='desc')
-        out.update(title='Service performance',text=f'{metric.replace("_"," ").capitalize()} by {dimension}. {len(data)} groups; rates are fractions (0.8 = 80%).',
+        out.update(title='Service performance',dimension=dimension,text=f'{metric.replace("_"," ").capitalize()} by {dimension}. {len(data)} groups; rates are fractions (0.8 = 80%).',
             rows=data[:limit],method='Shared service metric definitions; ratios of summed normalized quantities. OTIF requires every line in full and arrival no later than planned.')
     elif action=='returns':
         data=a.returns(f);total=sum(r['value'] for r in data['categories'])
@@ -94,6 +94,7 @@ def execute(spec,a,external):
         if action=='excursions':out.update(title='Chilled delivery excursions',text='Excursions per hundred deliveries containing a chilled product, by dispatch month.',rows=data['monthly'],method='Each chilled delivery counted once; 100 × excursions / chilled deliveries.')
         else:
             if f.get('outlet') or f.get('route'):raise ValueError('Inventory has no outlet/route dimension.')
+            if data['snapshot_date'] is None:return {**out,'supported':False,'title':'Inventory snapshot unavailable','text':'There is no inventory snapshot on or before this period end. Stock is unknown, not zero.','rows':[]}
             out.update(title='Near-expiry inventory',text=f"{data['near_expiry_totals']['cases']:,.0f} saleable cases across {data['near_expiry_totals']['batches']} batches, snapshot {data['snapshot_date']}.",
                 rows=data['near_expiry'][:limit],method='Latest weekly snapshot on/before period end; available minus damaged/blocked stock; expiry in 0–30 days.',caveat='Channel filters do not apply to warehouse inventory.')
     elif action=='discontinued':
@@ -124,7 +125,7 @@ def execute(spec,a,external):
     elif action=='pricing':
         data=pricing_report(a,external,f,spec.get('city','Mumbai'),spec.get('max_age_days',14),limit)
         if not data['available']:return {**out,'supported':False,'title':'Price source needed','text':'Price-site snapshot is not loaded yet. Open Price position and refresh the source.','rows':[]}
-        out.update(title=f"Price position · {data['city']}",text=f"{data['summary']['matched_skus']} of {data['summary']['ranked_skus']} top SKUs have an exact, in-stock, fresh retailer match. {data['summary']['above_observed']} have MRP above the lowest observed shelf price.",
+        out.update(title=f"Price position · {data['city']}",city=data['city'],max_age_days=spec.get('max_age_days',14),text=f"{data['summary']['matched_skus']} of {data['summary']['ranked_skus']} top SKUs have an exact, in-stock, fresh retailer match. {data['summary']['above_observed']} have MRP above the lowest observed shelf price.",
             rows=data['comparisons'],method=data['method'],caveat=data['caveat'])
     return out
 

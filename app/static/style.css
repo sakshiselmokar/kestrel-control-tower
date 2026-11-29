@@ -1741,3 +1741,214 @@ table,
     font-size: 0;
   }
 }
+/* Every important figure can be followed to its formula and records. */
+.metric-card {
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition:
+    box-shadow 0.15s,
+    border-color 0.15s;
+  padding-bottom: 31px;
+}
+.metric-card:hover {
+  border-color: #b7caef;
+  box-shadow: 0 5px 18px #4268e711;
+}
+.metric-card:focus-visible {
+  outline: 3px solid #91a9ee;
+}
+.explain-hint {
+  position: absolute;
+  bottom: 9px;
+  left: 20px;
+  font-size: 10px;
+  color: #8da4c5;
+  opacity: 1;
+}
+.number-link {
+  font: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  text-align: inherit;
+  border-bottom: 1px dotted #b0c1da;
+  cursor: pointer;
+  white-space: inherit;
+}
+.number-link:hover {
+  color: #4268e7;
+  border-color: #4268e7;
+}
+.number-link .mini-track {
+  vertical-align: middle;
+}
+.detail-back {
+  margin: 0 0 16px;
+}
+.detail-scope {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 0 18px;
+  font-size: 12px;
+  color: #7e94b1;
+}
+.detail-scope span {
+  padding: 5px 8px;
+  background: #f0f5fd;
+  border-radius: 4px;
+}
+.calculation-result {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  align-items: center;
+  background: #eef4ff;
+  border: 1px solid #dce6f8;
+  padding: 22px;
+  border-radius: 9px;
+  margin-bottom: 20px;
+}
+.calculation-result strong {
+  display: block;
+  font-size: 30px;
+  letter-spacing: -0.7px;
+  line-height: 1.4;
+  margin-top: 9px;
+  overflow-wrap: anywhere;
+}
+.formula-box {
+  border: 1px solid #e2eaf5;
+  border-radius: 8px;
+  padding: 20px;
+  margin-bottom: 15px;
+}
+.formula-box p {
+  font-size: 14px;
+  color: #7890af;
+  line-height: 1.9;
+}
+.formula-box .formula {
+  color: #3c5b84;
+  font-weight: 550;
+  font-size: 16px;
+}
+.operand-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  margin: 18px 0;
+}
+.operand-grid > div {
+  padding: 15px;
+  background: #f7faff;
+  border: 1px solid #e6edf7;
+  border-radius: 6px;
+}
+.operand-grid span {
+  font-size: 12px;
+  color: #8fa2bc;
+  display: block;
+  margin-bottom: 5px;
+}
+.operand-grid strong {
+  font-size: 17px;
+  color: #496c98;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.detail-basis {
+  font-size: 13px;
+  color: #7d94b2;
+  line-height: 1.9;
+  margin: 10px 0;
+}
+.detail-basis strong {
+  font-weight: 550;
+}
+.detail-rounding {
+  font-size: 12px;
+  line-height: 1.8;
+  color: #90a3bd;
+  margin: 16px 0 20px;
+}
+#metric-dialog .table-wrap {
+  font-size: 13px;
+}
+#metric-dialog .number-link {
+  color: #547ba9;
+}
+#metric-dialog .panel-head p {
+  max-width: 750px;
+}
+@media (max-width: 600px) {
+  .calculation-result {
+    flex-wrap: wrap;
+    padding: 16px;
+  }
+  .calculation-result strong {
+    font-size: 23px;
+  }
+  .operand-grid {
+    grid-template-columns: 1fr;
+  }
+  .explain-hint {
+    left: 14px;
+    font-size: 9px;
+  }
+  .formula-box {
+    padding: 15px;
+  }
+  .formula-box .formula {
+    font-size: 14px;
+  }
+  #metric-dialog {
+    padding: 18px;
+  }
+  .detail-scope {
+    font-size: 11px;
+  }
+}
+.business-code {
+  display: block;
+  color: #9babc0;
+  font-size: 10px;
+  font-weight: 400;
+  margin-top: 3px;
+}
+.month-link {
+  font: inherit;
+  font-size: 11px;
+  border: 0;
+  border-bottom: 1px dotted #bccce1;
+  background: transparent;
+  color: #7e96b5;
+  cursor: pointer;
+  padding: 1px 3px;
+}
+.month-link:hover {
+  color: #4268e7;
+}
+.quality-button {
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.quality-button:hover {
+  border-color: #b8cbea;
+}
+.quality-button .text-link {
+  display: block;
+  margin-top: 15px;
+  font-size: 11px;
+}
+.detail-unit {
+  display: inline-block;
+  font-size: 13px;
+  color: #7c94b6;
+  font-weight: 400;
+  margin-left: 10px;
+  letter-spacing: 0;
+}
