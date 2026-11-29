@@ -3,6 +3,8 @@
 No generated SQL is executed. Plans select existing, tested analytics functions.
 """
 import re
+from contextlib import closing
+from .store import connect
 from .metrics import question_period
 
 EXAMPLES = [
@@ -29,6 +31,7 @@ def answer(analytics, question, selected):
     start,end=question_period(q,analytics.meta['as_of'],(f['from'],f['to']))
     f.update({'from':start,'to':end})
     meta=analytics.metadata()
+    region_matches=[r for r in meta['regions'] if re.search(r'\b'+re.escape(r['region_name'].lower())+r'\b',q)]
     for r in meta['regions']:
         if re.search(r'\b'+re.escape(r['region_name'].lower())+r'\b',q):
             f['region']=r['region_id']
@@ -42,6 +45,18 @@ def answer(analytics, question, selected):
           'caveat':'Current outlet eligibility filters apply. All figures are synthetic assessment data.'}
     def unsupported(message):
         return {**base,'supported':False,'text':message,'rows':[],'examples':EXAMPLES}
+    if len(region_matches)>1:
+        return unsupported('Multiple named regions were found. Select one region, or ask for all regions using “by region”; pairwise regional comparisons are not implemented.')
+    if re.search(r'\b(fill|otif|shortfall)\b',q) and re.search(r'\b(returns?|credits?|excursions?|inventory)\b',q):
+        return unsupported('This combines different metric families. Please ask service performance and returns/cold-chain questions separately so their different time and quantity definitions stay clear.')
+    for entity,prefix in [('route','RT'),('outlet','OUT')]:
+        codes=re.findall(r'\b'+prefix+r'\d+\b',question,re.I)
+        if len(codes)>1:return unsupported(f'Please ask for one specific {entity}, or group by {entity} to compare all of them.')
+        if codes:
+            with closing(connect(analytics.path)) as c:
+                row=c.execute(f'SELECT {entity}_id FROM {entity}s WHERE {entity}_code=?',(codes[0].upper(),)).fetchone()
+            if row is None:return unsupported(f'Unknown {entity} code {codes[0]}.')
+            f[entity]=row[0]
     if re.search(r'\b(weather|holiday|forecast|predict|profit|margin|revenue forecast)\b',q):
         return unsupported('This request needs data or a model outside the implemented scope. I can report service, returns, chilled excursions, near-expiry inventory and discontinued-SKU orders. I cannot infer profit or predict outcomes from these metrics.')
     if re.search(r'\b(freight|carrier|invoice|transport cost|fuel)\b',q):
@@ -58,15 +73,20 @@ def answer(analytics, question, selected):
         return {**base,'supported':True,'text':f'{len(data)} matching lines shown (maximum 100), ordered strictly after the SKU discontinuation date.',
                 'method':'Join order lines to order-date and product discontinuation date; order_date > discontinued_date.', 'rows':data}
     if 'near-expiry' in q or 'near expiry' in q or 'expiring' in q:
+        if f.get('route') or f.get('outlet'):
+            return unsupported('Inventory snapshots have a warehouse/SKU/batch grain, not an outlet or route grain. Use a warehouse or region selection for near-expiry stock.')
         d=analytics.cold(f)
-        return {**base,'supported':True,'text':f"{d['near_expiry_totals']['batches']} batches have stock expiring within 30 days of the {d['snapshot_date']} snapshot. Available stock: {d['near_expiry_totals']['cases']:,.0f} cases. Inventory has no channel dimension; any channel selection does not apply to this result.",
-                'method':'Latest inventory snapshot on/before period end; available_cases > 0; expiry is 0–30 days after snapshot. Up to 100 batches shown.',
+        return {**base,'supported':True,'text':f"{d['near_expiry_totals']['batches']} batches have stock expiring within 30 days of the {d['snapshot_date']} snapshot. Saleable stock: {d['near_expiry_totals']['cases']:,.0f} cases after excluding damaged and blocked stock. Inventory has no channel dimension; any channel selection does not apply to this result.",
+                'method':'Latest inventory snapshot on/before period end; saleable stock = max(0, available_cases − damaged_cases − blocked_cases); expiry is 0–30 days after snapshot. Up to 100 batches shown.',
                 'rows':d['near_expiry'],'caveat':'This is warehouse stock at a weekly snapshot, not live inventory and not filtered by sales channel.'}
     if 'temperature' in q or 'excursion' in q:
         d=analytics.cold(f)
         return {**base,'supported':True,'text':'Monthly temperature excursions per 100 deliveries containing a chilled product. Each delivery is counted once.',
                 'method':'100 × flagged chilled deliveries / all chilled deliveries, grouped by dispatch month. Chilled means is_chilled=1.', 'rows':d['monthly']}
     if 'return' in q or 'credit' in q or 'cold chain failure' in q or 'cold-chain failure' in q:
+        category_matches=[cat for cat in meta['categories'] if re.search(r'\b'+re.escape(cat.lower())+r'\b',q)]
+        if len(category_matches)>1:return unsupported('Ask for one category or ask for returns by category to compare all categories.')
+        if category_matches:f['category']=category_matches[0]
         d=analytics.returns(f)
         data=d['categories']
         if 'cold' in q:
@@ -77,6 +97,18 @@ def answer(analytics, question, selected):
         return {**base,'supported':True,'text':f'Approved credit-note value is ₹{total:,.2f} for this selection. Pending and rejected credits are not included. Leading reasons are ranked by approved credit value.',
                 'method':'Credit-note return_date in period, status=APPROVED; sum supplied credit_note_value_inr independently of delivery joins.', 'rows':data[:limit]}
     if ('late' in q or 'delay' in q) and ('route' in q):
+        wordnums={'one':1,'two':2,'three':3,'four':4,'five':5,'six':6,'ten':10,'twelve':12}
+        threshold=re.search(r'\b(\d+(?:\.\d+)?|one|two|three|four|five|six|ten|twelve)\s*(hours?|minutes?)\b',q)
+        if threshold:
+            v=wordnums.get(threshold.group(1)) or float(threshold.group(1))
+            minutes=v*(60 if threshold.group(2).startswith('hour') else 1)
+            if minutes!=120:return unsupported('This version supports the >120-minute late-route analysis. Custom lateness thresholds are not implemented; I will not substitute two hours for your requested threshold.')
+        percentage=re.search(r'(\d+(?:\.\d+)?)\s*%',q)
+        if percentage and float(percentage.group(1))!=10:
+            return unsupported('This version supports routes with more than 10% of deliveries over two hours late. Custom percentage thresholds are not implemented.')
+        one_in=re.search(r'one(?:\s+delivery)?\s+in\s+(\d+|one|two|three|four|five|six|ten|twelve)\b',q)
+        if one_in and (wordnums.get(one_in.group(1)) or float(one_in.group(1)))!=10:
+            return unsupported('This version supports the more-than-one-in-ten late-route threshold. Other proportions are not implemented.')
         data=[r for r in analytics.service(f,'route',limit=200) if r['late_rate'] is not None and r['late_rate']>0.1]
         data.sort(key=lambda r:r['late_rate'],reverse=True)
         return {**base,'supported':True,'text':f'{len(data)} routes have more than 10% of recorded deliveries arriving over 120 minutes late in the eligible due-order cohort.',

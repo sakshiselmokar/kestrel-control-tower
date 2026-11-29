@@ -19,7 +19,7 @@ CONTRACT = [
     ('Fill rate', 'Sum delivered / sum ordered after converting every line with case_pack_at_order. CASE converts to eaches by multiplication; EACH to cases by division. Service cohorts use order date and must be due by period end. Invalid quantity orders are excluded and counted.'),
     ('OTIF', 'Percentage of eligible due orders with every line delivered in full AND actual arrival no later than planned arrival. No grace period. Missing delivery/arrival fails OTIF; missing timestamps are surfaced. Derived lateness uses normalized Asia/Kolkata timestamps, not delay_minutes.'),
     ('Credit / dispatch ratio', 'Approved credit-note value by return date / delivered quantity × order-line unit price × (1 − discount) by actual dispatch date. Excludes GST. This is period activity, not a matched shipment-cohort return rate. Credits are not automatically final economic loss.'),
-    ('Cold chain', 'Excursions are counted once per delivery containing an is_chilled=1 line. Not every Frozen SKU is flagged chilled in the source. Near-expiry stock is positive available_cases with expiry within the next 30 days, at the latest snapshot on/before period end; it is not a live stock feed.'),
+    ('Cold chain', 'Excursions are counted once per delivery containing an is_chilled=1 line. Not every Frozen SKU is flagged chilled in the source. Near-expiry stock is max(0, available_cases − damaged_cases − blocked_cases) with expiry within the next 30 days, at the latest snapshot on/before period end; it is not a live stock feed.'),
     ('Data quality', 'TST codes and test/migration/do-not-use names identify test outlets. Duplicate GST groups are flagged, not merged. Return quantities use absolute magnitude for unit analysis; monetary credits keep their supplied value and status.'),
     ('Scope boundaries', 'Question answering is a bounded local interpreter over verified metrics, not arbitrary SQL or an LLM. Unsupported/ambiguous requests receive a limitation. Region filters are views, not access control. No weather-based causal claims.'),
 ]
@@ -33,23 +33,28 @@ class Analytics:
 
     def filters(self, params):
         end = params.get('to') or self.meta['as_of']
-        start = params.get('from') or f'{date.fromisoformat(end).year}-04-01'
+        end_date=date.fromisoformat(end)
+        start = params.get('from') or f'{end_date.year if end_date.month>=4 else end_date.year-1}-04-01'
         if date.fromisoformat(start) > date.fromisoformat(end):
             raise ValueError('Start date must be before the end date.')
         if start < self.meta['data_start'] or end > self.meta['as_of']:
             raise ValueError(f"Choose dates within {self.meta['data_start']} to {self.meta['as_of']}.")
         result = {'from':start, 'to':end}
-        for key in ('region','warehouse'):
+        for key in ('region','warehouse','route','outlet'):
             if params.get(key):
                 result[key] = int(params[key])
                 with closing(connect(self.path)) as c:
-                    table = 'regions' if key=='region' else 'warehouses'
+                    table = key+'s'
                     if not c.execute(f'SELECT 1 FROM {table} WHERE {key}_id=?',(result[key],)).fetchone():
                         raise ValueError(f'Unknown {key}.')
         if params.get('channel'):
             if params['channel'] not in ('GT','MT','HORECA','ECOM_DARKSTORE'):
                 raise ValueError('Unknown channel.')
             result['channel'] = params['channel']
+        if params.get('category'):
+            with closing(connect(self.path)) as c:
+                if not c.execute('SELECT 1 FROM products WHERE category=?',(params['category'],)).fetchone():raise ValueError('Unknown category.')
+            result['category']=params['category']
         return result
 
     @staticmethod
@@ -59,16 +64,22 @@ class Analytics:
         if service:
             clauses += [f'{alias}.valid_qty=1', f'{alias}.requested_delivery_date<=?']
             vals.append(f['to'])
-        for key in ('region','warehouse','channel'):
+        for key in ('region','warehouse','route','outlet','channel'):
             if key in f:
                 col = key if key=='channel' else key+'_id'
                 clauses.append(f'{alias}.{col}=?'); vals.append(f[key])
+        if f.get('category'):
+            if alias=='r':
+                clauses.append('r.category=?');vals.append(f['category'])
+            else:
+                raise ValueError('Category filtering is supported for returns only, not order-level service.')
         return ' AND '.join(clauses), vals
 
     def metadata(self):
         with closing(connect(self.path)) as c:
             return {**self.meta,'regions':rows(c,'SELECT * FROM regions'),
-                    'warehouses':rows(c,'SELECT * FROM warehouses'), 'definitions':CONTRACT}
+                    'warehouses':rows(c,'SELECT * FROM warehouses'),
+                    'categories':[r[0] for r in c.execute('SELECT DISTINCT category FROM products')], 'definitions':CONTRACT}
 
     def summary(self, c, f):
         wh,p = self.where(f)
@@ -77,7 +88,7 @@ class Analytics:
           COALESCE(SUM(delivered_eaches),0) delivered_eaches,COALESCE(SUM(otif),0) otif_orders,
           SUM(CASE WHEN delivery_id IS NULL THEN 1 ELSE 0 END) missing_delivery,
           SUM(CASE WHEN delay>0 THEN 1 ELSE 0 END) late_orders,
-          SUM(CASE WHEN delay>120 THEN 1 ELSE 0 END) very_late_orders
+          SUM(CASE WHEN delay>120 THEN 1 ELSE 0 END) very_late_orders,SUM(in_full) full_orders
           FROM order_fact o WHERE {wh}''', p).fetchone())
         r['case_fill'] = ratio(r['delivered_cases'],r['ordered_cases'])
         r['each_fill'] = ratio(r['delivered_eaches'],r['ordered_eaches'])
@@ -167,12 +178,12 @@ class Analytics:
                 if k in f: cond.append(f'{k}_id=?');pr.append(f[k])
             clause=' AND '.join(cond)
             inventory=rows(c,f'''SELECT warehouse_name,sku_code,product_name,category,batch_id,expiry_date,
-                available_cases,CAST(julianday(expiry_date)-julianday(snapshot_date) AS INTEGER) days_left
-                FROM inventory WHERE {clause} AND available_cases>0
+                saleable_cases AS available_cases,CAST(julianday(expiry_date)-julianday(snapshot_date) AS INTEGER) days_left
+                FROM inventory WHERE {clause} AND saleable_cases>0
                 AND julianday(expiry_date)-julianday(snapshot_date) BETWEEN 0 AND 30
                 ORDER BY days_left,available_cases DESC LIMIT 100''',pr)
-            totals=dict(c.execute(f'''SELECT COUNT(*) batches,COALESCE(SUM(available_cases),0) cases
-                FROM inventory WHERE {clause} AND available_cases>0
+            totals=dict(c.execute(f'''SELECT COUNT(*) batches,COALESCE(SUM(saleable_cases),0) cases
+                FROM inventory WHERE {clause} AND saleable_cases>0
                 AND julianday(expiry_date)-julianday(snapshot_date) BETWEEN 0 AND 30''',pr).fetchone())
         for r in monthly:r['per_100']=100*r['excursions']/r['deliveries']
         credits=[r for r in self.returns(f)['details'] if r['return_reason_code'].startswith('RT06') and r['status']=='APPROVED']

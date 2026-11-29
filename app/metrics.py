@@ -61,6 +61,17 @@ def question_period(question, anchor, fallback):
         return date.fromisoformat(exact[0]).isoformat(), date.fromisoformat(exact[1]).isoformat()
     if len(exact) == 1:
         return exact[0], exact[0]
+    months = {m.lower():i for i,m in enumerate(('January','February','March','April','May','June','July','August','September','October','November','December'),1)}
+    explicit_month = re.search(r'\b('+'|'.join(months)+r')\s+(20\d{2})\b',q)
+    if explicit_month:
+        month,year=months[explicit_month.group(1)],int(explicit_month.group(2))
+        start=date(year,month,1)
+        end=date(year+1,1,1)-timedelta(days=1) if month==12 else date(year,month+1,1)-timedelta(days=1)
+        return start.isoformat(),end.isoformat()
+    explicit_year=re.search(r'\b(?:in|for|during)\s+(20\d{2})\b',q)
+    if explicit_year:
+        year=explicit_year.group(1)
+        return year+'-01-01',year+'-12-31'
     if 'last month' in q or 'previous month' in q:
         end = d.replace(day=1) - timedelta(days=1)
         return end.replace(day=1).isoformat(), end.isoformat()

@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from .metrics import local_timestamp, delay_minutes
 
-SCHEMA_VERSION = '5'
+SCHEMA_VERSION = '6'
 
 
 def connect(path):
@@ -41,6 +41,9 @@ def prepare(source, cache_dir):
     actual = {r[0] for r in c.execute("select name from src.sqlite_master where type='table'")}
     if not required <= actual:
         raise ValueError('Missing source tables: ' + ', '.join(sorted(required - actual)))
+    duplicate_deliveries=c.execute('SELECT order_id FROM src.deliveries GROUP BY order_id HAVING COUNT(*)>1 LIMIT 1').fetchone()
+    if duplicate_deliveries:
+        raise ValueError('Multiple delivery records per order found. This version requires one delivery per order; consolidate shipment quantities and completion times before reporting OTIF.')
     c.executescript('''
     PRAGMA journal_mode=OFF;
     CREATE TABLE outlets AS SELECT outlet_id,outlet_code,outlet_name,status,is_deleted,closed_date,city,region_id,
@@ -90,12 +93,12 @@ def prepare(source, cache_dir):
     CREATE INDEX order_date_idx ON order_fact(order_date,region_id,warehouse_id);
     CREATE UNIQUE INDEX order_pk_idx ON order_fact(order_id);
     CREATE TABLE return_fact AS SELECT r.return_id,r.order_id,r.order_line_id,r.return_date,r.return_reason_code,r.status,
-      r.return_qty,r.credit_note_value_inr AS value,r.disposition,o.region_id,o.warehouse_id,o.route_id,o.channel,
+      r.return_qty,r.credit_note_value_inr AS value,r.disposition,o.region_id,o.warehouse_id,o.route_id,o.outlet_id,o.channel,
       o.eligible,l.category,l.product_id,
       CASE WHEN r.qty_uom='CASE' THEN abs(r.return_qty) WHEN r.qty_uom='EACH' THEN abs(r.return_qty)*1.0/NULLIF(l.case_pack_at_order,0) END AS returned_cases
       FROM src.returns_credit_notes r JOIN order_fact o USING(order_id) JOIN line_fact l ON l.order_line_id=r.order_line_id;
     CREATE INDEX return_date_idx ON return_fact(return_date,region_id,warehouse_id);
-    CREATE TABLE inventory AS SELECT i.*,p.product_name,p.sku_code,p.category,p.is_chilled,w.region_id,
+    CREATE TABLE inventory AS SELECT i.*,MAX(0,i.available_cases-i.damaged_cases-i.blocked_cases) AS saleable_cases,p.product_name,p.sku_code,p.category,p.is_chilled,w.region_id,
       w.warehouse_name FROM src.inventory_snapshots i JOIN products p USING(product_id) JOIN warehouses w USING(warehouse_id);
     CREATE INDEX inventory_date_idx ON inventory(snapshot_date,warehouse_id);
     CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT);
