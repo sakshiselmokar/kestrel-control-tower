@@ -2,6 +2,7 @@ import io
 import json
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 from app.assistant import Assistant,validate_plan
 import test_commercial as commercial
 
@@ -30,8 +31,9 @@ class AssistantTests(unittest.TestCase):
 
     def test_no_key_is_not_a_fake_llm_call(self):
         assistant=Assistant(self.a,None,Path(self.temp.name)/'missing.env')
-        with self.assertRaisesRegex(ValueError,'OPENROUTER_API_KEY'):
-            assistant.ask('Show fill rate',self.f)
+        with patch.dict('os.environ',{},clear=True):
+            with self.assertRaisesRegex(ValueError,'OPENROUTER_API_KEY'):
+                assistant.ask('Show fill rate',self.f)
 
     def test_dynamic_lateness_threshold(self):
         from app.assistant import execute
